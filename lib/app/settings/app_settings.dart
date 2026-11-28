@@ -8,6 +8,11 @@ enum DuplicateCodeAction { ignore, countPlusOne }
 
 enum ExportPreference { csv, json, txt, sifarma }
 
+/// Quando perguntar "quantas embalagens?" num código de barras (que não
+/// distingue caixas): logo na 1.ª leitura, só quando o produto se repete,
+/// ou nunca (conta 1 por leitura).
+enum BarcodeQuantityPrompt { always, fromSecond, never }
+
 @immutable
 class AppSettingsState {
   const AppSettingsState({
@@ -19,6 +24,7 @@ class AppSettingsState {
     this.barcodeRepeatIntervalSeconds = 5,
     this.barcodeQuantityPromptByDefault = false,
     this.duplicateCodeAction = DuplicateCodeAction.ignore,
+    this.barcodeQuantityPrompt = BarcodeQuantityPrompt.always,
     this.vibrateOnRead = false,
     this.soundOnRead = true,
     this.exportPreference = ExportPreference.csv,
@@ -57,6 +63,7 @@ class AppSettingsState {
   final int barcodeRepeatIntervalSeconds;
   final bool barcodeQuantityPromptByDefault;
   final DuplicateCodeAction duplicateCodeAction;
+  final BarcodeQuantityPrompt barcodeQuantityPrompt;
   final bool vibrateOnRead;
   final bool soundOnRead;
   final ExportPreference exportPreference;
@@ -102,6 +109,7 @@ class AppSettingsState {
     int? barcodeRepeatIntervalSeconds,
     bool? barcodeQuantityPromptByDefault,
     DuplicateCodeAction? duplicateCodeAction,
+    BarcodeQuantityPrompt? barcodeQuantityPrompt,
     bool? vibrateOnRead,
     bool? soundOnRead,
     ExportPreference? exportPreference,
@@ -134,6 +142,8 @@ class AppSettingsState {
       barcodeQuantityPromptByDefault:
           barcodeQuantityPromptByDefault ?? this.barcodeQuantityPromptByDefault,
       duplicateCodeAction: duplicateCodeAction ?? this.duplicateCodeAction,
+      barcodeQuantityPrompt:
+          barcodeQuantityPrompt ?? this.barcodeQuantityPrompt,
       vibrateOnRead: vibrateOnRead ?? this.vibrateOnRead,
       soundOnRead: soundOnRead ?? this.soundOnRead,
       exportPreference: exportPreference ?? this.exportPreference,
@@ -178,6 +188,7 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   static const _barcodeQuantityPromptByDefaultKey =
       'scanner.barcode_quantity_prompt_by_default';
   static const _duplicateCodeActionKey = 'scanner.duplicate_action';
+  static const _barcodeQuantityPromptKey = 'scanner.barcode_quantity_prompt';
   static const _vibrateOnReadKey = 'scanner.vibrate_on_read';
   static const _soundOnReadKey = 'scanner.sound_on_read';
   static const _exportPreferenceKey = 'export.preference';
@@ -218,6 +229,10 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
           preferences.getBool(_barcodeQuantityPromptByDefaultKey) ?? false,
       duplicateCodeAction: _duplicateCodeActionFromString(
         preferences.getString(_duplicateCodeActionKey),
+      ),
+      barcodeQuantityPrompt: BarcodeQuantityPrompt.values.firstWhere(
+        (v) => v.name == preferences.getString(_barcodeQuantityPromptKey),
+        orElse: () => BarcodeQuantityPrompt.always,
       ),
       vibrateOnRead: preferences.getBool(_vibrateOnReadKey) ?? false,
       soundOnRead: preferences.getBool(_soundOnReadKey) ?? true,
@@ -299,6 +314,11 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   Future<void> setDuplicateCodeAction(DuplicateCodeAction action) async {
     value = value.copyWith(duplicateCodeAction: action);
     await _preferences.setString(_duplicateCodeActionKey, action.name);
+  }
+
+  Future<void> setBarcodeQuantityPrompt(BarcodeQuantityPrompt mode) async {
+    value = value.copyWith(barcodeQuantityPrompt: mode);
+    await _preferences.setString(_barcodeQuantityPromptKey, mode.name);
   }
 
   Future<void> setVibrateOnRead(bool enabled) async {
