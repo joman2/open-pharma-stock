@@ -98,6 +98,9 @@ class _OpenPharmaStockAppState extends State<OpenPharmaStockApp> {
             return MaterialApp(
               onGenerateTitle: (context) =>
                   AppLocalizations.of(context).appTitle,
+              // A app é para farmácias portuguesas: sempre em português de
+              // Portugal, seja qual for a língua do telemóvel.
+              locale: const Locale('pt', 'PT'),
               supportedLocales: AppLocalizations.supportedLocales,
               localizationsDelegates: const [
                 AppLocalizations.delegate,
