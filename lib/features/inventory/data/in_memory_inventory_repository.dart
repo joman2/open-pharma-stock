@@ -66,7 +66,7 @@ class InMemoryInventoryRepository implements InventoryRepository {
   ) async {
     final index = _sessions.indexWhere((session) => session.id == sessionId);
     if (index == -1) {
-      throw StateError('Sessão não encontrada: $sessionId');
+      throw StateError('Inventário não encontrada: $sessionId');
     }
     final current = _sessions[index];
     final updated = InventorySession(

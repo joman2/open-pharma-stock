@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart' hide Text;
 
 import '../../../app/backup/app_backup_service.dart';
@@ -6,6 +8,7 @@ import '../../../app/qa/app_qa_scope.dart';
 import '../../../app/settings/settings_scope.dart';
 import '../../../app/settings/settings_page.dart';
 import '../../../app/theme/app_theme.dart';
+import '../../../app/ui/motion.dart';
 import '../../../app/tour/app_tour_targets.dart';
 import '../../../app/tour/app_tour_scope.dart';
 import '../../../l10n/localized_text.dart';
@@ -124,7 +127,7 @@ class _SessionsPageState extends State<SessionsPage> {
         ..showSnackBar(
           SnackBar(
             content: Text(
-              context.trFormat(r'Falha ao carregar sessões: $error', {
+              context.trFormat(r'Falha ao carregar inventários: $error', {
                 'error': error,
               }),
             ),
@@ -150,7 +153,7 @@ class _SessionsPageState extends State<SessionsPage> {
       builder: (context) {
         return AlertDialog(
           backgroundColor: Theme.of(context).cardColor,
-          title: const Text('Apagar sessão'),
+          title: const Text('Apagar inventário'),
           content: Text(
             context.trFormat(
               r'Tem a certeza que deseja apagar "$name"? Todos os eventos serão removidos.',
@@ -248,7 +251,7 @@ class _SessionsPageState extends State<SessionsPage> {
                     ],
                   ),
                   SizedBox(height: context.s(24)),
-                  Text('Sessões', style: theme.textTheme.headlineSmall),
+                  Text('Inventários', style: theme.textTheme.headlineSmall),
                   SizedBox(height: context.s(4)),
                   Text(
                     'Escolha onde vai contar.',
@@ -270,12 +273,12 @@ class _SessionsPageState extends State<SessionsPage> {
                                   ),
                                   SizedBox(height: context.s(16)),
                                   Text(
-                                    'Ainda não há sessões',
+                                    'Ainda não há inventários',
                                     style: theme.textTheme.titleLarge,
                                   ),
                                   SizedBox(height: context.s(10)),
                                   Text(
-                                    'Crie a primeira sessão para começar a contar embalagens.',
+                                    'Crie a primeiro inventário para começar a contar embalagens.',
                                     style: theme.textTheme.bodyMedium,
                                     textAlign: TextAlign.center,
                                   ),
@@ -368,7 +371,7 @@ class _SessionsPageState extends State<SessionsPage> {
                   child: FilledButton.icon(
                     onPressed: _openNewSessionPage,
                     icon: const Icon(Icons.add),
-                    label: const Text('Nova sessão'),
+                    label: const Text('Novo inventário'),
                   ),
                 ),
               ],
@@ -391,13 +394,35 @@ class NewSessionPage extends StatefulWidget {
 
 class _NewSessionPageState extends State<NewSessionPage> {
   final TextEditingController _controller = TextEditingController();
-  static const _suggestions = [
-    'Prateleira A',
+
+  /// Locais habituais; cada um ganha a próxima letra livre (A, B, C...).
+  static const _places = [
+    'Prateleira',
     'Frigorífico',
     'Balcão',
-    'Armazém Geral',
+    'Armazém',
+    'Montra',
+    'Gaveta',
   ];
+  List<String> _suggestions = [for (final p in _places) '$p A'];
   bool _isSaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadSuggestions());
+  }
+
+  Future<void> _loadSuggestions() async {
+    final sessions = await widget.repository.listSessions();
+    if (!mounted) return;
+    setState(() {
+      _suggestions = suggestInventoryNames(
+        _places,
+        sessions.map((s) => s.name),
+      );
+    });
+  }
 
   @override
   void dispose() {
@@ -433,7 +458,7 @@ class _NewSessionPageState extends State<NewSessionPage> {
         ..showSnackBar(
           SnackBar(
             content: Text(
-              context.trFormat(r'Falha ao criar a sessão: $error', {
+              context.trFormat(r'Não foi possível criar: $error', {
                 'error': error,
               }),
             ),
@@ -445,165 +470,128 @@ class _NewSessionPageState extends State<NewSessionPage> {
     }
   }
 
+  void _pick(String suggestion) {
+    _controller.text = suggestion;
+    _controller.selection = TextSelection.collapsed(offset: suggestion.length);
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    final viewInsets = MediaQuery.of(context).viewInsets;
+    final theme = Theme.of(context);
+    final ready = _controller.text.trim().isNotEmpty;
     return Scaffold(
       resizeToAvoidBottomInset: true,
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.fromLTRB(
-                context.s(18),
-                context.s(14),
-                context.s(18),
-                context.s(18) + viewInsets.bottom,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          IconButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            icon: const Icon(Icons.arrow_back),
-                          ),
-                          SizedBox(width: context.s(10)),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Nova sessão',
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.headlineSmall,
-                                ),
-                                SizedBox(height: context.s(3)),
-                                Text(
-                                  'Identifique o local da contagem',
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      SizedBox(height: context.s(32)),
-                      Text(
-                        'NOME DA SESSÃO',
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                      SizedBox(height: context.s(12)),
-                      TextField(
-                        controller: _controller,
-                        autofocus: false,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _submit(),
-                        decoration: InputDecoration(
-                          hintText: context.tr(
-                            'Ex: Prateleira A1, Balcão, Armazém',
-                          ),
-                        ),
-                      ),
-                      SizedBox(height: context.s(16)),
-                      Text(
-                        'Escolha um nome simples para identificar onde está a fazer a contagem.',
-                        style: Theme.of(context).textTheme.bodyLarge,
-                      ),
-                      SizedBox(height: context.s(24)),
-                      Wrap(
-                        spacing: context.s(10),
-                        runSpacing: context.s(10),
-                        children: _suggestions
-                            .map(
-                              (suggestion) => InkWell(
-                                onTap: () {
-                                  _controller.text = suggestion;
-                                  _controller.selection =
-                                      TextSelection.collapsed(
-                                        offset: suggestion.length,
-                                      );
-                                },
-                                borderRadius: BorderRadius.circular(12),
-                                child: Ink(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: context.s(16),
-                                    vertical: context.s(12),
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: context.palette.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(
-                                      context.s(12),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    suggestion,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleSmall,
-                                  ),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      SizedBox(height: context.s(32)),
-                      Card(
-                        color: context.palette.surfaceMuted,
-                        child: Padding(
-                          padding: EdgeInsets.all(context.s(18)),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                Icons.info,
-                                color: context.palette.accent,
-                                size: context.s(22),
-                              ),
-                              SizedBox(width: context.s(14)),
-                              Expanded(
-                                child: Text(
-                                  'Poderá exportar os dados e limpar as contagens a qualquer momento após começar.',
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(
-                                        color: context.palette.textPrimary,
-                                      ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      SizedBox(height: context.s(32)),
-                      FilledButton(
-                        onPressed: _isSaving ? null : _submit,
-                        child: Text(
-                          _isSaving ? 'A criar...' : 'Começar contagem',
-                        ),
-                      ),
-                      SizedBox(height: context.s(14)),
-                      Center(
-                        child: TextButton(
-                          onPressed: _isSaving
-                              ? null
-                              : () => Navigator.of(context).pop(),
-                          child: const Text('Cancelar'),
-                        ),
-                      ),
-                    ],
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            context.s(18),
+            context.s(14),
+            context.s(18),
+            context.s(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Voltar',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.arrow_back),
                   ),
+                  SizedBox(width: context.s(6)),
+                  Text('Novo inventário', style: theme.textTheme.headlineSmall),
+                ],
+              ),
+              SizedBox(height: context.s(28)),
+              TextField(
+                controller: _controller,
+                autofocus: false,
+                textInputAction: TextInputAction.done,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _submit(),
+                decoration: InputDecoration(
+                  labelText: context.tr('Nome'),
+                  hintText: context.tr('Ex.: Prateleira A'),
                 ),
               ),
-            );
-          },
+              SizedBox(height: context.s(16)),
+              _FadedChipRow(
+                children: [
+                  for (final suggestion in _suggestions)
+                    Pressable(
+                      child: ChoiceChip(
+                        label: Text(suggestion, maxLines: 1),
+                        selected: _controller.text.trim() == suggestion,
+                        onSelected: (_) => _pick(suggestion),
+                      ),
+                    ),
+                ],
+              ),
+              const Spacer(),
+              Pressable(
+                child: FilledButton(
+                  onPressed: _isSaving || !ready ? null : _submit,
+                  child: Text(_isSaving ? 'A criar…' : 'Começar', maxLines: 1),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Próximo nome livre para cada local: "Prateleira A" já existe → sugere
+/// "Prateleira B", e assim por diante.
+List<String> suggestInventoryNames(
+  List<String> places,
+  Iterable<String> existingNames,
+) {
+  final used = existingNames.map((n) => n.trim().toLowerCase()).toSet();
+  return [
+    for (final place in places)
+      () {
+        for (var i = 0; i < 26; i++) {
+          final name = '$place ${String.fromCharCode(65 + i)}';
+          if (!used.contains(name.toLowerCase())) return name;
+        }
+        return '$place ${used.length + 1}';
+      }(),
+  ];
+}
+
+/// Linha de chips que desliza na horizontal, com as pontas a desvanecer
+/// para mostrar que há mais.
+class _FadedChipRow extends StatelessWidget {
+  const _FadedChipRow({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 48,
+      child: ShaderMask(
+        shaderCallback: (bounds) => const LinearGradient(
+          colors: [
+            Colors.transparent,
+            Colors.black,
+            Colors.black,
+            Colors.transparent,
+          ],
+          stops: [0, 0.05, 0.9, 1],
+        ).createShader(bounds),
+        blendMode: BlendMode.dstIn,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          itemCount: children.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (_, index) => Center(child: children[index]),
         ),
       ),
     );
@@ -676,7 +664,7 @@ class _SessionCard extends StatelessWidget {
                     itemBuilder: (context) => const [
                       PopupMenuItem(
                         value: 'delete',
-                        child: Text('Apagar sessão'),
+                        child: Text('Apagar inventário'),
                       ),
                     ],
                     icon: const Icon(Icons.more_vert),

@@ -11,9 +11,6 @@ import 'features/inventory/data/app_database.dart';
 import 'features/inventory/data/drift_inventory_repository.dart';
 import 'features/medication_catalog/data/catalog_csv_importer.dart';
 import 'features/medication_catalog/data/drift_medication_catalog_repository.dart';
-import 'features/medication_catalog/data/infarmed_provider.dart';
-import 'features/medication_catalog/data/providers/ema_provider.dart';
-import 'features/medication_catalog/data/providers/gepir_provider.dart';
 import 'features/medication_catalog/domain/medication_enrichment_service.dart';
 
 Future<void> main() async {
@@ -53,9 +50,7 @@ Future<void> main() async {
   final settingsController = AppSettingsController(preferences: preferences);
   final medicationEnrichmentService = MedicationEnrichmentService(
     repository: medicationCatalogRepository,
-    remoteProviders: [InfarmedProvider(), EmaProvider(), GepirProvider()],
-    remoteLookupEnabled: () =>
-        settingsController.value.onlineCatalogLookupEnabled,
+    remoteProviders: const [],
   );
   final catalogImporter = CatalogCsvImporter(
     repository: medicationCatalogRepository,

@@ -17,7 +17,7 @@ void main() {
     tester,
   ) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão A');
+    final session = await repository.createSession('Inventário A');
     await repository.registerScan(
       sessionId: session.id,
       raw: '010560123456789017250101',
@@ -55,7 +55,7 @@ void main() {
 
   testWidgets('renders CSV metadata when a CSV match exists', (tester) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão B');
+    final session = await repository.createSession('Inventário B');
     await repository.registerScan(
       sessionId: session.id,
       raw: '010560123456789017250101',
@@ -118,7 +118,7 @@ void main() {
     tester,
   ) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão C');
+    final session = await repository.createSession('Inventário C');
     await repository.registerScan(
       sessionId: session.id,
       raw: '010560123456789017250101',
@@ -188,7 +188,7 @@ void main() {
 
   testWidgets('requires confirmation before deleting a read', (tester) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão D');
+    final session = await repository.createSession('Inventário D');
     await repository.registerScan(
       sessionId: session.id,
       raw: '01056012345678901725010121ABC123',
@@ -256,7 +256,7 @@ void main() {
     tester,
   ) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão Foto');
+    final session = await repository.createSession('Inventário Foto');
     await repository.registerScan(
       sessionId: session.id,
       raw: '010560123456789017250101',
@@ -294,7 +294,7 @@ void main() {
     tester,
   ) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão Revisão');
+    final session = await repository.createSession('Inventário Revisão');
     await repository.registerScan(
       sessionId: session.id,
       raw: '010560123456789017250101',
@@ -335,7 +335,7 @@ void main() {
     tester,
   ) async {
     final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Sessão Dispose');
+    final session = await repository.createSession('Inventário Dispose');
     await repository.registerScan(
       sessionId: session.id,
       raw: '010560123456789017250101',

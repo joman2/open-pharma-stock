@@ -839,7 +839,7 @@ class _InventoryPageState extends State<InventoryPage>
         _setScannerVisualState(
           ScannerVisualState.error,
           title: 'Código repetido',
-          feedback: 'A embalagem já foi registada nesta sessão.',
+          feedback: 'A embalagem já foi registada neste inventário.',
           keepFor: const Duration(seconds: 2),
         );
         return;
@@ -1192,8 +1192,8 @@ class _InventoryPageState extends State<InventoryPage>
     });
     _showSnack(
       enabled
-          ? 'Sessão: quantidade em barras ativa'
-          : 'Sessão: quantidade em barras desativada',
+          ? 'Inventário: quantidade em barras ativa'
+          : 'Inventário: quantidade em barras desativada',
     );
   }
 
@@ -1239,7 +1239,7 @@ class _InventoryPageState extends State<InventoryPage>
       builder: (context) {
         return AlertDialog(
           backgroundColor: Theme.of(context).cardColor,
-          title: const Text('Apagar sessão'),
+          title: const Text('Apagar inventário'),
           content: Text(
             context.trFormat(
               r'Tem a certeza que deseja apagar "$name"? Todos os eventos serão removidos.',
@@ -1394,7 +1394,7 @@ class _InventoryPageState extends State<InventoryPage>
           ExportFormat.json => 'json',
           ExportFormat.txt || ExportFormat.sifarma => 'txt',
         };
-    // O ficheiro tem o nome do inventário (sessão), ex.: "Prateleira A.txt".
+    // O ficheiro tem o nome do inventário (inventário), ex.: "Prateleira A.txt".
     final fileName = '${exportFileBaseName(widget.session.name)}.$extension';
     String target = fileName;
     if (!kIsWeb) {
@@ -1651,7 +1651,7 @@ class _InventoryPageState extends State<InventoryPage>
       _setScannerVisualState(
         ScannerVisualState.error,
         title: 'Embalagem já contada',
-        feedback: 'O mesmo número de série já foi lido nesta sessão.',
+        feedback: 'O mesmo número de série já foi lido neste inventário.',
         keepFor: const Duration(milliseconds: 1400),
       );
       await _readFeedback(success: false);
@@ -1679,7 +1679,14 @@ class _InventoryPageState extends State<InventoryPage>
     final normalized = normalizeScan(raw, formatHint: format);
     final existing = _quantityFor(normalized.productCode, normalized.codeType);
     var additions = tracks.length;
-    if (existing > 0 || tracks.length > 1) {
+    final mode =
+        _settings?.value.barcodeQuantityPrompt ?? BarcodeQuantityPrompt.always;
+    final ask = switch (mode) {
+      BarcodeQuantityPrompt.always => true,
+      BarcodeQuantityPrompt.fromSecond => existing > 0 || tracks.length > 1,
+      BarcodeQuantityPrompt.never => false,
+    };
+    if (ask) {
       _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity);
       _isRegistering = true;
       int? toAdd;
@@ -1774,8 +1781,10 @@ class _InventoryPageState extends State<InventoryPage>
         unawaited(HapticFeedback.heavyImpact());
       }
     }
-    if (success && (settings?.soundOnRead ?? true)) {
-      await _soundPlayer.playScanAccepted();
+    if (settings?.soundOnRead ?? true) {
+      await (success
+          ? _soundPlayer.playScanAccepted()
+          : _soundPlayer.playScanError());
     }
   }
 
@@ -1835,7 +1844,7 @@ class _InventoryPageState extends State<InventoryPage>
           fit: StackFit.expand,
           children: [
             ClipRRect(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.zero,
               child: kIsWeb
                   ? _WebCameraFeed(
                       controller: _cameraController!,
@@ -1861,7 +1870,7 @@ class _InventoryPageState extends State<InventoryPage>
             ),
             if (!overlayDrawnByBrowser)
               ClipRRect(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.zero,
                 child: ScanOverlay(tracker: _tracker),
               ),
             _buildScannerDebugOverlay(),
@@ -2084,32 +2093,42 @@ class _InventoryPageState extends State<InventoryPage>
   @override
   Widget build(BuildContext context) {
     _tourController?.markPageVisible(AppTourPage.inventory);
-    return Scaffold(
-      body: AnimatedSwitcher(
-        // Sem cruzamento entre ecrãs: o movimento é a câmara a deslizar.
-        duration: Duration.zero,
-        child: _scannerOpen
-            ? KeyedSubtree(
-                key: const ValueKey('scanner'),
-                child: _buildScannerDrawerBody(),
-              )
-            : KeyedSubtree(
-                key: const ValueKey('list'),
-                child: _buildInventoryList(),
-              ),
-      ),
-      floatingActionButton: _scannerOpen
-          ? null
-          : TourTargetAnchor(
-              targetId: AppTourTargetId.inventoryScannerFab,
-              child: Pressable(
-                child: FloatingActionButton.extended(
-                  onPressed: _toggleScanner,
-                  icon: const Icon(Icons.center_focus_strong),
-                  label: const Text('Abrir leitor'),
+    // "Voltar" com o leitor aberto fecha só o leitor; sem leitor, volta à
+    // lista de inventários (um passo de cada vez).
+    return PopScope(
+      canPop: !_scannerOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _scannerOpen) {
+          unawaited(_closeScanner());
+        }
+      },
+      child: Scaffold(
+        body: AnimatedSwitcher(
+          // Sem cruzamento entre ecrãs: o movimento é a câmara a deslizar.
+          duration: Duration.zero,
+          child: _scannerOpen
+              ? KeyedSubtree(
+                  key: const ValueKey('scanner'),
+                  child: _buildScannerDrawerBody(),
+                )
+              : KeyedSubtree(
+                  key: const ValueKey('list'),
+                  child: _buildInventoryList(),
+                ),
+        ),
+        floatingActionButton: _scannerOpen
+            ? null
+            : TourTargetAnchor(
+                targetId: AppTourTargetId.inventoryScannerFab,
+                child: Pressable(
+                  child: FloatingActionButton.extended(
+                    onPressed: _toggleScanner,
+                    icon: const Icon(Icons.center_focus_strong),
+                    label: const Text('Abrir leitor'),
+                  ),
                 ),
               ),
-            ),
+      ),
     );
   }
 
@@ -2209,11 +2228,11 @@ class _InventoryPageState extends State<InventoryPage>
                           itemBuilder: (context) => const [
                             PopupMenuItem(
                               value: 'session_settings',
-                              child: Text('Definições da sessão'),
+                              child: Text('Definições do inventário'),
                             ),
                             PopupMenuItem(
                               value: 'delete_session',
-                              child: Text('Apagar sessão'),
+                              child: Text('Apagar inventário'),
                             ),
                           ],
                         ),
@@ -2251,7 +2270,7 @@ class _InventoryPageState extends State<InventoryPage>
 
   int get _totalBoxes => _items.fold<int>(0, (total, item) => total + item.qty);
 
-  /// Painel por baixo da câmara: sessão, última leitura (com "Anular") e,
+  /// Painel por baixo da câmara: inventário, última leitura (com "Anular") e,
   /// ao puxar para cima, os produtos já contados.
   Widget _buildScannerPanel(ScrollController? controller) {
     final theme = Theme.of(context);
@@ -2304,7 +2323,7 @@ class _InventoryPageState extends State<InventoryPage>
                         ),
                         onPressed: _closeScanner,
                         icon: const Icon(Icons.close_rounded),
-                        label: const Text('Fechar leitor'),
+                        label: const Text('Fechar', maxLines: 1),
                       ),
                     ),
                   ),
@@ -2388,7 +2407,7 @@ class _InventoryPageState extends State<InventoryPage>
                 child: SizedBox(
                   height: cameraHeight,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                    padding: EdgeInsets.zero,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -2513,7 +2532,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     ('quantity', 'Qtd'),
     ('lot', 'Lote'),
     ('expiry', 'Validade'),
-    ('session', 'Sessão'),
+    ('session', 'Inventário'),
     ('date', 'Data'),
   ];
 
@@ -2562,7 +2581,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     if (mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Ficheiro guardado.')));
+      ).showSnackBar(const SnackBar(content: Text('Ficheiro guardado')));
     }
   }
 
@@ -2571,7 +2590,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     if (mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Texto copiado.')));
+      ).showSnackBar(const SnackBar(content: Text('Copiado')));
     }
   }
 
@@ -2591,413 +2610,404 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     );
   }
 
-  Future<void> _selectProfile(String id) async {
-    setState(() => _profileId = id);
-    await widget.onFileProfileSelected?.call(id);
-    await _refreshPreview();
-  }
-
-  Future<void> _editProfile(FileProfile? existing) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final result = await showAppBottomSheet<FileProfileEditResult>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      enableDrag: true,
-      builder: (_) => FileProfileEditor(
-        profile:
-            existing ??
-            FileProfile(
-              id: 'perfil-${DateTime.now().millisecondsSinceEpoch}',
-              name: 'Novo perfil',
-            ),
-        canDelete: existing != null && _profiles.length > 1,
-      ),
-    );
-    if (result == null || !mounted) return;
-    if (result.deleted) {
-      await widget.onFileProfileDeleted?.call(result.profile.id);
-      setState(() {
-        _profiles.removeWhere((p) => p.id == result.profile.id);
-        if (_profiles.isEmpty) _profiles.addAll(FileProfile.defaultProfiles);
-        if (_profileId == result.profile.id) _profileId = _profiles.first.id;
-      });
-    } else {
-      await widget.onFileProfileSaved?.call(result.profile);
-      setState(() {
-        final index = _profiles.indexWhere((p) => p.id == result.profile.id);
-        if (index >= 0) {
-          _profiles[index] = result.profile;
-        } else {
-          _profiles.add(result.profile);
-        }
-        _profileId = result.profile.id;
-      });
-    }
-    await _refreshPreview();
-  }
-
   Future<void> _setSifarma(FileProfile profile) async {
     setState(() => _sifarma = profile);
     await widget.onSifarmaProfileChanged?.call(profile);
     await _refreshPreview();
   }
 
-  Widget _buildSifarmaSection(BuildContext context) {
-    final example = InventoryExporter.formatFixedWidth([
-      (code: '3761988', quantity: 2),
-    ], _sifarma).trimRight();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(height: context.s(24)),
-        Text(
-          'SIFARMA · DÍGITOS OBRIGATÓRIOS',
-          style: Theme.of(context).textTheme.labelMedium,
-        ),
-        SizedBox(height: context.s(10)),
-        DigitsStepper(
-          label: 'Dígitos do código',
-          value: _sifarma.codeDigits,
-          max: FileProfile.maxCodeDigits,
-          onChanged: (v) => _setSifarma(_sifarma.copyWith(codeDigits: v)),
-        ),
-        SizedBox(height: context.s(8)),
-        DigitsStepper(
-          label: 'Dígitos da quantidade',
-          value: _sifarma.quantityDigits,
-          max: FileProfile.maxQuantityDigits,
-          onChanged: (v) => _setSifarma(_sifarma.copyWith(quantityDigits: v)),
-        ),
-        SizedBox(height: context.s(10)),
-        Text(
-          'Exemplo (2 embalagens com NN 3761988):',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        SizedBox(height: context.s(4)),
-        SelectableText(
-          example,
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-            fontFamily: 'monospace',
-            color: context.palette.success,
-          ),
-        ),
-      ],
-    );
+  Future<void> _choose(
+    ExportFormat format,
+    ExportMode mode, {
+    String? profileId,
+  }) async {
+    setState(() {
+      _format = format;
+      _mode = mode;
+      if (profileId != null) _profileId = profileId;
+    });
+    if (profileId != null) {
+      await widget.onFileProfileSelected?.call(profileId);
+    }
+    await _refreshPreview();
   }
 
-  Widget _buildProfileSection(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(height: context.s(24)),
-        Text(
-          'PERFIL DO FICHEIRO',
-          style: Theme.of(context).textTheme.labelMedium,
-        ),
-        SizedBox(height: context.s(10)),
-        for (final profile in _profiles)
-          Card(
-            color: profile.id == _profileId
-                ? context.palette.accent.withValues(alpha: 0.16)
-                : null,
-            child: ListTile(
-              onTap: () => _selectProfile(profile.id),
-              leading: Icon(
-                profile.id == _profileId
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: context.palette.accent,
+  bool get _isSifarma =>
+      _format == ExportFormat.sifarma && _mode == ExportMode.standard;
+
+  Widget _destination({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required VoidCallback onTap,
+    String? detail,
+  }) {
+    final palette = context.palette;
+    return Padding(
+      padding: EdgeInsets.only(bottom: context.s(8)),
+      child: Pressable(
+        scale: 0.98,
+        child: Material(
+          color: selected
+              ? palette.accent.withValues(alpha: 0.16)
+              : palette.surfaceMuted,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              constraints: const BoxConstraints(minHeight: 56),
+              padding: EdgeInsets.symmetric(horizontal: context.s(14)),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: selected ? palette.accent : Colors.transparent,
+                  width: 1.5,
+                ),
               ),
-              title: Text(profile.name),
-              subtitle: Text(profile.layoutLabel),
-              trailing: IconButton(
-                tooltip: 'Editar perfil',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => _editProfile(profile),
+              child: Row(
+                children: [
+                  Icon(icon, color: selected ? palette.accent : null),
+                  SizedBox(width: context.s(12)),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  if (detail != null)
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  SizedBox(width: context.s(6)),
+                  AnimatedOpacity(
+                    duration: const Duration(milliseconds: 180),
+                    opacity: selected ? 1 : 0,
+                    child: Icon(
+                      Icons.check_circle_rounded,
+                      color: palette.accent,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => _editProfile(null),
-            icon: const Icon(Icons.add),
-            label: const Text('Novo perfil'),
-          ),
         ),
-      ],
+      ),
+    );
+  }
+
+  /// Secção que abre e fecha, sem crescer com o conteúdo.
+  Widget _accordion({
+    required String title,
+    required Widget child,
+    bool initiallyExpanded = false,
+    String? trailing,
+  }) {
+    return Card(
+      color: context.palette.surfaceMuted,
+      margin: EdgeInsets.only(bottom: context.s(10)),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          tilePadding: EdgeInsets.symmetric(horizontal: context.s(14)),
+          childrenPadding: EdgeInsets.fromLTRB(
+            context.s(14),
+            0,
+            context.s(14),
+            context.s(14),
+          ),
+          title: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          subtitle: trailing == null
+              ? null
+              : Text(trailing, style: Theme.of(context).textTheme.bodySmall),
+          children: [child],
+        ),
+      ),
+    );
+  }
+
+  Widget _sifarmaDigits(BuildContext context) {
+    final example = InventoryExporter.formatFixedWidth([
+      (code: '3761988', quantity: 2),
+    ], _sifarma).trimRight();
+    return _accordion(
+      title: 'Dígitos',
+      trailing:
+          'Código ${_sifarma.codeDigits} · quantidade ${_sifarma.quantityDigits}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DigitsStepper(
+            label: 'Código',
+            value: _sifarma.codeDigits,
+            max: FileProfile.maxCodeDigits,
+            onChanged: (v) => _setSifarma(_sifarma.copyWith(codeDigits: v)),
+          ),
+          SizedBox(height: context.s(8)),
+          DigitsStepper(
+            label: 'Quantidade',
+            value: _sifarma.quantityDigits,
+            max: FileProfile.maxQuantityDigits,
+            onChanged: (v) => _setSifarma(_sifarma.copyWith(quantityDigits: v)),
+          ),
+          SizedBox(height: context.s(8)),
+          Text(
+            'Ex.: 2 caixas do NN 3761988 → $example',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _templateEditor(BuildContext context) {
+    return _accordion(
+      title: 'Editar modelo',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _templateController,
+            maxLines: 4,
+            decoration: const InputDecoration(),
+          ),
+          SizedBox(height: context.s(10)),
+          Wrap(
+            spacing: context.s(8),
+            runSpacing: context.s(8),
+            children: [
+              for (final entry in _variables)
+                _MiniVariableChip(
+                  label: entry.$2,
+                  onTap: () => _insertVariable(entry.$1),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final previewStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
+    final theme = Theme.of(context);
+    final previewStyle = theme.textTheme.bodyMedium?.copyWith(
       fontFamily: 'monospace',
       color: context.palette.success,
     );
+    final count = context.trPlural(
+      count: widget.itemCount,
+      oneSource: r'$count produto',
+      otherSource: r'$count produtos',
+      placeholder: 'count',
+    );
     return Scaffold(
       body: SafeArea(
-        child: ListView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(
-            context.s(18),
-            context.s(14),
-            context.s(18),
-            context.s(28),
-          ),
+        child: Column(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.arrow_back),
+            Expanded(
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  context.s(18),
+                  context.s(14),
+                  context.s(18),
+                  context.s(18),
                 ),
-                SizedBox(width: context.s(8)),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Text(
-                        'Exportar sessão',
-                        style: Theme.of(context).textTheme.headlineSmall,
+                      IconButton(
+                        tooltip: 'Voltar',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.arrow_back),
                       ),
-                      SizedBox(height: context.s(3)),
-                      Text(
-                        'Escolha formato e conteúdo do ficheiro',
-                        style: Theme.of(context).textTheme.bodyMedium,
+                      SizedBox(width: context.s(6)),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Exportar inventário',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.headlineSmall,
+                            ),
+                            Text(
+                              '${widget.sessionName} · $count',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
-            SizedBox(height: context.s(26)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.exportFormatSection,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'FORMATO DE SAÍDA',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  SizedBox(height: context.s(10)),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _ExportFormatButton(
-                          label: 'CSV',
-                          icon: Icons.description_outlined,
-                          selected: _format == ExportFormat.csv,
-                          onTap: () {
-                            setState(() {
-                              _format = ExportFormat.csv;
-                              _mode = ExportMode.standard;
-                            });
-                            _refreshPreview();
-                          },
+                  SizedBox(height: context.s(20)),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.exportFormatSection,
+                    child: Column(
+                      children: [
+                        _destination(
+                          label: 'Sifarma (TXT)',
+                          icon: Icons.local_pharmacy_outlined,
+                          selected: _isSifarma,
+                          onTap: () => _choose(
+                            ExportFormat.sifarma,
+                            ExportMode.standard,
+                          ),
                         ),
-                      ),
-                      SizedBox(width: context.s(10)),
-                      Expanded(
-                        child: _ExportFormatButton(
+                        _destination(
+                          label: 'Folha de cálculo (CSV)',
+                          icon: Icons.table_chart_outlined,
+                          selected:
+                              _format == ExportFormat.csv &&
+                              _mode == ExportMode.standard,
+                          onTap: () =>
+                              _choose(ExportFormat.csv, ExportMode.standard),
+                        ),
+                        _destination(
+                          label: 'Texto (TXT)',
+                          icon: Icons.article_outlined,
+                          selected:
+                              _format == ExportFormat.txt &&
+                              _mode == ExportMode.standard,
+                          onTap: () =>
+                              _choose(ExportFormat.txt, ExportMode.standard),
+                        ),
+                        _destination(
                           label: 'JSON',
                           icon: Icons.data_object,
-                          selected: _format == ExportFormat.json,
-                          onTap: () {
-                            setState(() {
-                              _format = ExportFormat.json;
-                              _mode = ExportMode.standard;
-                            });
-                            _refreshPreview();
-                          },
+                          selected:
+                              _format == ExportFormat.json &&
+                              _mode == ExportMode.standard,
+                          onTap: () =>
+                              _choose(ExportFormat.json, ExportMode.standard),
                         ),
-                      ),
-                      SizedBox(width: context.s(10)),
-                      Expanded(
-                        child: _ExportFormatButton(
-                          label: 'TXT',
-                          icon: Icons.article_outlined,
-                          selected: _format == ExportFormat.txt,
-                          onTap: () {
-                            setState(() {
-                              _format = ExportFormat.txt;
-                            });
-                            _refreshPreview();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: context.s(10)),
-                  SizedBox(
-                    width: double.infinity,
-                    child: _ExportFormatButton(
-                      label: 'Terminal portátil · Sifarma (TXT)',
-                      icon: Icons.local_pharmacy_outlined,
-                      selected: _format == ExportFormat.sifarma,
-                      onTap: () {
-                        setState(() {
-                          _format = ExportFormat.sifarma;
-                          _mode = ExportMode.standard;
-                        });
-                        _refreshPreview();
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: context.s(24)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.exportModeSection,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'MODO DE EXPORTAÇÃO',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  SizedBox(height: context.s(10)),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _SegmentButton(
-                          label: 'Padrão',
-                          selected: _mode == ExportMode.standard,
-                          onTap: () {
-                            setState(() {
-                              _mode = ExportMode.standard;
-                            });
-                            _refreshPreview();
-                          },
-                        ),
-                      ),
-                      SizedBox(width: context.s(10)),
-                      Expanded(
-                        child: _SegmentButton(
-                          label: 'Personalizado',
+                        _destination(
+                          label: 'Modelo personalizado',
+                          icon: Icons.edit_note_rounded,
                           selected: _mode == ExportMode.custom,
-                          onTap: () {
-                            setState(() {
-                              _mode = ExportMode.custom;
-                              _format = ExportFormat.txt;
-                            });
-                            _refreshPreview();
-                          },
+                          onTap: () =>
+                              _choose(ExportFormat.txt, ExportMode.custom),
                         ),
-                      ),
-                      SizedBox(width: context.s(10)),
-                      Expanded(
-                        child: _SegmentButton(
-                          label: 'Perfil',
-                          selected: _mode == ExportMode.profile,
-                          onTap: () {
-                            setState(() {
-                              _mode = ExportMode.profile;
-                              _format = ExportFormat.txt;
-                            });
-                            _refreshPreview();
-                          },
-                        ),
-                      ),
-                    ],
+                        for (final profile in _profiles)
+                          _destination(
+                            label: profile.name,
+                            icon: Icons.tune_rounded,
+                            detail: '.${profile.extension}',
+                            selected:
+                                _mode == ExportMode.profile &&
+                                _profileId == profile.id,
+                            onTap: () => _choose(
+                              ExportFormat.txt,
+                              ExportMode.profile,
+                              profileId: profile.id,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-            ),
-            if (_format == ExportFormat.sifarma) _buildSifarmaSection(context),
-            if (_mode == ExportMode.profile && _format != ExportFormat.sifarma)
-              _buildProfileSection(context),
-            if (_mode == ExportMode.custom) ...[
-              SizedBox(height: context.s(24)),
-              Text(
-                'TEMPLATE PERSONALIZADO',
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-              SizedBox(height: context.s(10)),
-              TextField(
-                controller: _templateController,
-                maxLines: 4,
-                decoration: const InputDecoration(),
-              ),
-              SizedBox(height: context.s(18)),
-              Text(
-                'INSERIR VARIÁVEIS',
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-              SizedBox(height: context.s(10)),
-              Wrap(
-                spacing: context.s(8),
-                runSpacing: context.s(8),
-                children: _variables
-                    .map(
-                      (entry) => _MiniVariableChip(
-                        label: entry.$2,
-                        onTap: () => _insertVariable(entry.$1),
+                  SizedBox(height: context.s(8)),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.exportModeSection,
+                    child: AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: Column(
+                        children: [
+                          if (_isSifarma) _sifarmaDigits(context),
+                          if (_mode == ExportMode.custom)
+                            _templateEditor(context),
+                        ],
                       ),
-                    )
-                    .toList(),
-              ),
-            ],
-            SizedBox(height: context.s(24)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.exportPreviewSection,
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'PRÉ-VISUALIZAÇÃO REAL',
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ),
-                      Text(
-                        context.trPlural(
-                          count: widget.itemCount,
-                          oneSource: r'$count registo',
-                          otherSource: r'$count registos',
-                          placeholder: 'count',
-                        ),
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: context.palette.accent),
-                      ),
-                    ],
+                    ),
                   ),
-                  SizedBox(height: context.s(10)),
-                  Card(
-                    color: context.palette.surfaceStrong,
-                    child: Padding(
-                      padding: EdgeInsets.all(context.s(16)),
-                      child: _isLoading
-                          ? const SizedBox(
-                              height: 60,
-                              child: Center(child: CircularProgressIndicator()),
-                            )
-                          : SelectableText(_preview, style: previewStyle),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.exportPreviewSection,
+                    child: _accordion(
+                      title: 'Pré-visualizar',
+                      trailing: count,
+                      child: ConstrainedBox(
+                        // Altura fixa: o conteúdo desliza por dentro.
+                        constraints: BoxConstraints(maxHeight: context.s(220)),
+                        child: _isLoading
+                            ? const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(16),
+                                  child: CircularProgressIndicator(),
+                                ),
+                              )
+                            : Scrollbar(
+                                child: SingleChildScrollView(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: SelectableText(
+                                      _preview,
+                                      style: previewStyle,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-            SizedBox(height: context.s(34)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.exportSaveButton,
-              child: FilledButton.icon(
-                onPressed: _save,
-                icon: const Icon(Icons.save_alt_outlined),
-                label: const Text('Guardar ficheiro'),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                context.s(18),
+                context.s(8),
+                context.s(18),
+                context.s(14),
               ),
-            ),
-            SizedBox(height: context.s(10)),
-            TextButton.icon(
-              onPressed: _copy,
-              icon: const Icon(Icons.content_copy_outlined),
-              label: const Text('Copiar texto'),
+              child: Row(
+                children: [
+                  Pressable(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 52),
+                      ),
+                      onPressed: _copy,
+                      icon: const Icon(Icons.content_copy_outlined),
+                      label: const Text('Copiar', maxLines: 1),
+                    ),
+                  ),
+                  SizedBox(width: context.s(10)),
+                  Expanded(
+                    child: TourTargetAnchor(
+                      targetId: AppTourTargetId.exportSaveButton,
+                      child: Pressable(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 52),
+                          ),
+                          onPressed: _save,
+                          icon: const Icon(Icons.save_alt_outlined),
+                          label: const Text('Guardar', maxLines: 1),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -3715,7 +3725,7 @@ class _SessionSettingsSheetState extends State<_SessionSettingsSheet> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Definições da sessão',
+            'Definições do inventário',
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 16),
@@ -3761,8 +3771,10 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
     final base = widget.alreadyCounted;
     final isRepeat = base > 0;
     final question = isRepeat
-        ? 'Este produto já tem ${_boxes(base)}.\nJuntar mais?'
-        : 'Há ${widget.inView} caixas iguais na câmara.\nContar quantas?';
+        ? 'Já tem ${_boxes(base)}. Juntar mais?'
+        : widget.inView > 1
+        ? '${widget.inView} caixas iguais. Quantas?'
+        : 'Quantas embalagens?';
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -3825,19 +3837,18 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
                 onPressed: () => Navigator.of(context).pop(_add),
                 icon: const Icon(Icons.add_circle_outline_rounded),
-                label: Text(isRepeat ? 'Sim, juntar $_add' : 'Contar $_add'),
+                label: Text(
+                  isRepeat ? 'Juntar $_add' : 'Contar $_add',
+                  maxLines: 1,
+                ),
               ),
             ),
             SizedBox(height: context.s(10)),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-              onPressed: () => Navigator.of(context).pop(isRepeat ? 0 : 1),
-              icon: Icon(
-                isRepeat ? Icons.undo_rounded : Icons.looks_one_outlined,
-              ),
-              label: Text(
-                isRepeat ? 'Não, foi engano (fica com $base)' : 'Contar só 1',
-              ),
+              onPressed: () => Navigator.of(context).pop(0),
+              icon: Icon(isRepeat ? Icons.undo_rounded : Icons.close_rounded),
+              label: Text(isRepeat ? 'Foi engano' : 'Cancelar', maxLines: 1),
             ),
           ],
         ),
@@ -3860,81 +3871,6 @@ class _MetaPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-    );
-  }
-}
-
-class _ExportFormatButton extends StatelessWidget {
-  const _ExportFormatButton({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Ink(
-        padding: const EdgeInsets.symmetric(vertical: 18),
-        decoration: BoxDecoration(
-          color: selected
-              ? context.palette.surfaceMuted
-              : context.palette.surface,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: context.palette.textPrimary),
-            const SizedBox(height: 8),
-            Text(label, style: Theme.of(context).textTheme.titleSmall),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SegmentButton extends StatelessWidget {
-  const _SegmentButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Ink(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: BoxDecoration(
-          color: selected ? context.palette.accent : context.palette.surface,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: selected
-                  ? context.palette.accentInk
-                  : context.palette.textPrimary,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

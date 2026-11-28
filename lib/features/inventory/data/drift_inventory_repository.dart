@@ -111,7 +111,7 @@ class DriftInventoryRepository implements InventoryRepository {
     );
     final updated = await getSession(sessionId);
     if (updated == null) {
-      throw StateError('Sessão não encontrada: $sessionId');
+      throw StateError('Inventário não encontrada: $sessionId');
     }
     return updated;
   }

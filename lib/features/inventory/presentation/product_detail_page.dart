@@ -519,7 +519,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                 padding: EdgeInsets.all(context.s(16)),
                 child: Row(
                   children: [
-                    _Metric(label: 'Sessão', value: widget.session.name),
+                    _Metric(label: 'Inventário', value: widget.session.name),
                     SizedBox(width: context.s(12)),
                     _Metric(label: 'Quantidade', value: '${widget.item.qty}'),
                   ],

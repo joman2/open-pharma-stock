@@ -26,7 +26,8 @@ void main() {
     );
 
     await tester.enterText(find.byType(TextField), 'Prateleira A1');
-    await tester.tap(find.text('Começar contagem'));
+    await tester.pump();
+    await tester.tap(find.text('Começar'));
     await tester.pumpAndSettle();
 
     final sessions = await repository.listSessions();

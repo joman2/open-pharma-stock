@@ -392,7 +392,7 @@ class AppBackupService {
 
     for (final row in scans) {
       if (!sessionIds.contains(row['sessionId'])) {
-        throw FormatException('scanEvents referencia sessão inexistente');
+        throw FormatException('scanEvents referencio inventário inexistente');
       }
     }
     for (final row in lookupCodes) {

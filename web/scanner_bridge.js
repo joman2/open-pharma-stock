@@ -322,6 +322,43 @@
     }
   };
 
+  // ---------------------------------------------------------------------
+  // Som da leitura gerado pelo browser (Web Audio). Os telemóveis (Samsung)
+  // bloqueiam sons que não nascem de um toque: o primeiro toque na app
+  // desbloqueia o áudio e daí em diante o bip toca sempre.
+  // ---------------------------------------------------------------------
+  let audioCtx = null;
+  const unlockAudio = () => {
+    try {
+      const Ctx = global.AudioContext || global.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx ??= new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (_) {}
+  };
+  for (const type of ['pointerdown', 'touchend', 'keydown']) {
+    global.document?.addEventListener(type, unlockAudio, {capture: true, passive: true});
+  }
+  global.opsBeep = kind => {
+    unlockAudio();
+    if (!audioCtx || audioCtx.state !== 'running') return false;
+    const t0 = audioCtx.currentTime;
+    const tone = (freq, start, dur, volume = 0.3) => {
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t0 + start);
+      gain.gain.exponentialRampToValueAtTime(volume, t0 + start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + start + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(t0 + start);
+      osc.stop(t0 + start + dur + 0.02);
+    };
+    if (kind === 'error') { tone(330, 0, 0.12); tone(250, 0.16, 0.16); }
+    else tone(1760, 0, 0.09);
+    return true;
+  };
+
   // A zona analisada é a parte visível do vídeo; a janela da app é ignorada.
   global.opsScannerSetWindow = () => {};
 

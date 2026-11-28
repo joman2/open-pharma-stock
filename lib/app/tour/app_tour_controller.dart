@@ -153,7 +153,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
           page: AppTourPage.sessions,
           title: 'Próximo passo',
           description:
-              'Crie a primeira sessão para começar a contagem. Depois pode relançar este tutorial para ver o scanner e a exportação.',
+              'Crie a primeiro inventário para começar a contagem. Depois pode relançar este tutorial para ver o scanner e a exportação.',
           allowBack: true,
         ),
       );
@@ -171,14 +171,15 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.sessions,
         title: 'Comece uma contagem',
         description:
-            'Cada sessão corresponde a um local ou momento de contagem.',
+            'Cado inventário corresponde a um local ou momento de contagem.',
         allowBack: false,
       ),
       AppTourStep(
         id: 'sessions.fab',
         page: AppTourPage.sessions,
-        title: 'Criar sessão',
-        description: 'Nova sessão cria uma contagem para um local ou momento.',
+        title: 'Criar inventário',
+        description:
+            'Novo inventário cria uma contagem para um local ou momento.',
         targetId: AppTourTargetId.sessionsNewSessionFab,
         nextLabel: hasSessions ? 'Seguinte' : 'Começar',
       ),
@@ -186,9 +187,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
         const AppTourStep(
           id: 'sessions.first_card',
           page: AppTourPage.sessions,
-          title: 'Retomar sessão',
+          title: 'Retomar inventário',
           description:
-              'Toque numa sessão para continuar a contagem onde ficou.',
+              'Toque num inventário para continuar a contagem onde ficou.',
           targetId: AppTourTargetId.sessionsFirstSessionCard,
           nextLabel: 'Começar',
         ),
@@ -200,9 +201,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
       const AppTourStep(
         id: 'sessions.new_session',
         page: AppTourPage.sessions,
-        title: 'Sessões de inventário',
+        title: 'Inventários',
         description:
-            'A app organiza o trabalho por sessões. Cada sessão representa um local ou momento de contagem.',
+            'A app organiza o trabalho por inventários. Cado inventário representa um local ou momento de contagem.',
         allowBack: false,
       ),
       const AppTourStep(
@@ -216,9 +217,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
       const AppTourStep(
         id: 'sessions.fab',
         page: AppTourPage.sessions,
-        title: 'Criar nova sessão',
+        title: 'Criar novo inventário',
         description:
-            'Use este botão para começar uma nova contagem sem perder o histórico das sessões anteriores.',
+            'Use este botão para começar uma nova contagem sem perder o histórico dos inventários anteriores.',
         targetId: AppTourTargetId.sessionsNewSessionFab,
       ),
       if (hasSessions)
@@ -227,7 +228,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
           page: AppTourPage.sessions,
           title: 'Retomar trabalho',
           description:
-              'Se já existir uma sessão, pode tocar no cartão para retomar a contagem onde ficou.',
+              'Se já existir um inventário, pode tocar no cartão para retomar a contagem onde ficou.',
           targetId: AppTourTargetId.sessionsFirstSessionCard,
         ),
     ];
@@ -240,7 +241,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.inventory,
         title: 'Pesquisar rápido',
         description:
-            'A pesquisa abre aqui e permite filtrar produtos ou leituras sem sair da sessão atual.',
+            'A pesquisa abre aqui e permite filtrar produtos ou leituras sem sair do inventário atual.',
         targetId: AppTourTargetId.inventorySearchField,
         enterActionId: AppTourActionId.openSearch,
       ),
@@ -249,7 +250,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.inventory,
         title: 'Exportar dados',
         description:
-            'A exportação fica sempre acessível na barra superior para guardar a sessão a qualquer momento.',
+            'A exportação fica sempre acessível na barra superior para guardar o inventário a qualquer momento.',
         targetId: AppTourTargetId.inventoryExportButton,
       ),
       AppTourStep(
@@ -281,7 +282,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.inventory,
         title: 'Lista de produtos',
         description:
-            'A lista principal adapta-se ao estado da sessão. Mesmo vazia, continua a ser o ponto de referência do que já foi contado.',
+            'A lista principal adapta-se ao estado do inventário. Mesmo vazia, continua a ser o ponto de referência do que já foi contado.',
         targetId: AppTourTargetId.inventoryProductsList,
         enterActionId: AppTourActionId.showProductsTab,
       ),
@@ -316,7 +317,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.inventory,
         title: 'Histórico de leituras',
         description:
-            'Quando alterna para Leituras, vê o histórico detalhado do que entrou na sessão.',
+            'Quando alterna para Leituras, vê o histórico detalhado do que entrou no inventário.',
         targetId: AppTourTargetId.inventoryReadsList,
         enterActionId: AppTourActionId.showReadsTab,
       ),
@@ -330,7 +331,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.export,
         title: 'Formato de saída',
         description:
-            'Escolha rapidamente CSV, JSON ou TXT. O tour abre esta página a partir da sessão para mostrar o fluxo real.',
+            'Escolha rapidamente CSV, JSON ou TXT. O tour abre esta página a partir do inventário para mostrar o fluxo real.',
         targetId: AppTourTargetId.exportFormatSection,
         enterActionId: AppTourActionId.openExport,
       ),
@@ -339,7 +340,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.export,
         title: 'Modo padrão ou personalizado',
         description:
-            'Pode usar o formato padrão ou um template TXT personalizado com variáveis reais da sessão.',
+            'Pode usar o formato padrão ou um template TXT personalizado com variáveis reais do inventário.',
         targetId: AppTourTargetId.exportModeSection,
       ),
       AppTourStep(
@@ -355,7 +356,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         page: AppTourPage.export,
         title: 'Guardar o ficheiro',
         description:
-            'Quando estiver satisfeito com o formato, use este botão para exportar a sessão.',
+            'Quando estiver satisfeito com o formato, use este botão para exportar o inventário.',
         targetId: AppTourTargetId.exportSaveButton,
       ),
     ];

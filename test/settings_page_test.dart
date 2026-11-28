@@ -8,6 +8,7 @@ import 'package:open_pharma_stock/app/tour/app_tour_controller.dart';
 import 'package:open_pharma_stock/app/tour/app_tour_overlay.dart';
 import 'package:open_pharma_stock/app/tour/app_tour_scope.dart';
 import 'package:open_pharma_stock/export/inventory_exporter.dart';
+import 'package:open_pharma_stock/features/inventory/presentation/file_profile_editor.dart';
 import 'package:open_pharma_stock/features/inventory/data/in_memory_inventory_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -76,21 +77,83 @@ void main() {
     return harness;
   }
 
-  testWidgets('settings use factual copy for dark-only theme', (tester) async {
+  testWidgets('settings drop rows that only show fixed values', (tester) async {
     await pumpSettingsPage(
       tester,
       preferences: {'app.theme_mode': ThemeMode.light.name},
     );
 
-    expect(find.text('Tema'), findsOneWidget);
-    expect(find.text('Escuro'), findsOneWidget);
-    expect(find.text('Tema escuro fixo nesta versão'), findsOneWidget);
+    expect(find.text('Tema'), findsNothing);
+    expect(find.text('Escuro'), findsNothing);
+    expect(find.text('Modo de leitura'), findsNothing);
+    expect(find.text('Confirmar embalagens repetidas'), findsNothing);
+    expect(find.text('Pesquisa online no INFARMED'), findsNothing);
+  });
 
-    await tester.tap(find.text('Tema'));
+  testWidgets('settings set the barcode quantity prompt mode', (tester) async {
+    final harness = await pumpSettingsPage(tester);
+
+    expect(
+      find.text('Perguntar quantidade (código de barras)'),
+      findsOneWidget,
+    );
+    expect(find.text('Sempre'), findsOneWidget);
+
+    await tester.tap(find.text('Perguntar quantidade (código de barras)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nunca'), findsOneWidget);
+    await tester.tap(find.text('Só ao repetir'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Sistema'), findsNothing);
-    expect(find.text('Claro'), findsNothing);
+    expect(
+      harness.settings.value.barcodeQuantityPrompt,
+      BarcodeQuantityPrompt.fromSecond,
+    );
+    expect(find.text('Só ao repetir'), findsOneWidget);
+  });
+
+  testWidgets('settings edit Sifarma digits', (tester) async {
+    final harness = await pumpSettingsPage(tester);
+    final before = harness.settings.value.sifarmaProfile.codeDigits;
+
+    final rowFinder = find.text('Dígitos Sifarma');
+    await tester.dragUntilVisible(
+      rowFinder,
+      find.byType(ListView),
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(rowFinder);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DigitsStepper), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Mais').first);
+    await tester.pumpAndSettle();
+
+    expect(harness.settings.value.sifarmaProfile.codeDigits, before + 1);
+  });
+
+  testWidgets('settings list file profiles and open the editor', (
+    tester,
+  ) async {
+    final harness = await pumpSettingsPage(tester);
+
+    final newFinder = find.text('Novo perfil');
+    await tester.dragUntilVisible(
+      newFinder,
+      find.byType(ListView),
+      const Offset(0, -300),
+    );
+    await tester.pumpAndSettle();
+
+    for (final profile in harness.settings.value.fileProfiles) {
+      expect(find.text(profile.name), findsWidgets);
+    }
+
+    await tester.tap(newFinder);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FileProfileEditor), findsOneWidget);
   });
 
   testWidgets('settings do not expose unsupported duplicate action', (
@@ -113,7 +176,7 @@ void main() {
   ) async {
     await pumpSettingsPage(tester);
 
-    final expiryFinder = find.text('Marcar/filtrar validades próximas');
+    final expiryFinder = find.text('Validade próxima');
     await tester.dragUntilVisible(
       expiryFinder,
       find.byType(ListView),
@@ -123,6 +186,7 @@ void main() {
 
     expect(expiryFinder, findsOneWidget);
     expect(find.text('Alertas de validade'), findsNothing);
+    expect(find.text('Marcar/filtrar validades próximas'), findsNothing);
   });
 
   testWidgets(

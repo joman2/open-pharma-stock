@@ -37,7 +37,6 @@ class AppSettingsState {
     this.expiryAlertDays = 30,
     this.calendarReminderDaysBefore = 0,
     this.calendarReminderRepeat = 'never',
-    this.onlineCatalogLookupEnabled = false,
     this.hasSeenAnyTour = false,
     this.tourAutoStartEnabled = true,
     this.lastCompletedTourVersion,
@@ -47,7 +46,7 @@ class AppSettingsState {
   static const currentTourVersion = 2;
 
   static const defaultCustomTxtTemplate =
-      'Sessão: {{sessao}}\n'
+      'Inventário: {{sessao}}\n'
       'Data: {{data}}\n'
       'Código: {{codigo}}\n'
       'Quantidade: {{quantidade}}\n'
@@ -81,7 +80,6 @@ class AppSettingsState {
   final int expiryAlertDays;
   final int calendarReminderDaysBefore;
   final String calendarReminderRepeat;
-  final bool onlineCatalogLookupEnabled;
   final bool hasSeenAnyTour;
   final bool tourAutoStartEnabled;
   final int? lastCompletedTourVersion;
@@ -122,7 +120,6 @@ class AppSettingsState {
     int? expiryAlertDays,
     int? calendarReminderDaysBefore,
     String? calendarReminderRepeat,
-    bool? onlineCatalogLookupEnabled,
     bool? hasSeenAnyTour,
     bool? tourAutoStartEnabled,
     int? lastCompletedTourVersion,
@@ -159,8 +156,6 @@ class AppSettingsState {
           calendarReminderDaysBefore ?? this.calendarReminderDaysBefore,
       calendarReminderRepeat:
           calendarReminderRepeat ?? this.calendarReminderRepeat,
-      onlineCatalogLookupEnabled:
-          onlineCatalogLookupEnabled ?? this.onlineCatalogLookupEnabled,
       hasSeenAnyTour: hasSeenAnyTour ?? this.hasSeenAnyTour,
       tourAutoStartEnabled: tourAutoStartEnabled ?? this.tourAutoStartEnabled,
       lastCompletedTourVersion: clearLastCompletedTourVersion
@@ -202,7 +197,6 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   static const _expiryAlertDaysKey = 'validation.expiry_alert_days';
   static const _calendarReminderDaysBeforeKey = 'calendar.reminder_days_before';
   static const _calendarReminderRepeatKey = 'calendar.reminder_repeat';
-  static const _onlineCatalogLookupEnabledKey = 'catalog.online_lookup_enabled';
   static const _hasSeenAnyTourKey = 'tour.has_seen_any_tour';
   static const _tourAutoStartEnabledKey = 'tour.auto_start_enabled';
   static const _lastCompletedTourVersionKey = 'tour.last_completed_version';
@@ -260,8 +254,6 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
       calendarReminderRepeat: _calendarReminderRepeatFromString(
         preferences.getString(_calendarReminderRepeatKey),
       ),
-      onlineCatalogLookupEnabled:
-          preferences.getBool(_onlineCatalogLookupEnabledKey) ?? false,
       hasSeenAnyTour: preferences.getBool(_hasSeenAnyTourKey) ?? false,
       tourAutoStartEnabled:
           preferences.getBool(_tourAutoStartEnabledKey) ?? true,
@@ -419,11 +411,6 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
     final sanitized = _calendarReminderRepeatFromString(repeat);
     value = value.copyWith(calendarReminderRepeat: sanitized);
     await _preferences.setString(_calendarReminderRepeatKey, sanitized);
-  }
-
-  Future<void> setOnlineCatalogLookupEnabled(bool enabled) async {
-    value = value.copyWith(onlineCatalogLookupEnabled: enabled);
-    await _preferences.setBool(_onlineCatalogLookupEnabledKey, enabled);
   }
 
   Future<void> setTourAutoStartEnabled(bool enabled) async {

@@ -78,7 +78,7 @@ class InventoryExporter {
     }
 
     final buffer = StringBuffer()
-      ..writeln('Sessão: ${summary.session.name}')
+      ..writeln('Inventário: ${summary.session.name}')
       ..writeln('Atualizada: ${_formatDateTime(summary.session.updatedAt)}')
       ..writeln('');
 

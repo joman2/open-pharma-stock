@@ -84,17 +84,26 @@ void main() {
     );
   });
 
-  test('online catalogue lookup is opt-in and persisted', () async {
+  test('barcode quantity prompt mode is persisted', () async {
     SharedPreferences.setMockInitialValues({});
 
     final preferences = await SharedPreferences.getInstance();
     final controller = AppSettingsController(preferences: preferences);
 
-    expect(controller.value.onlineCatalogLookupEnabled, isFalse);
+    expect(
+      controller.value.barcodeQuantityPrompt,
+      BarcodeQuantityPrompt.always,
+    );
 
-    await controller.setOnlineCatalogLookupEnabled(true);
+    await controller.setBarcodeQuantityPrompt(BarcodeQuantityPrompt.fromSecond);
 
-    expect(controller.value.onlineCatalogLookupEnabled, isTrue);
-    expect(preferences.getBool('catalog.online_lookup_enabled'), isTrue);
+    expect(
+      controller.value.barcodeQuantityPrompt,
+      BarcodeQuantityPrompt.fromSecond,
+    );
+    expect(
+      preferences.getString('scanner.barcode_quantity_prompt'),
+      'fromSecond',
+    );
   });
 }

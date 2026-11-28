@@ -11,20 +11,20 @@ const legacyMessageKeys = <String, String>{
   '60 dias': 'm007',
   '7 dias': 'm008',
   'A app ficou em segundo plano.': 'm009',
-  'A app organiza o trabalho por sessões. Cada sessão representa um local ou momento de contagem.':
+  'A app organiza o trabalho por inventários. Cado inventário representa um local ou momento de contagem.':
       'm010',
   'A app precisa de permissão de câmara para ler códigos.': 'm011',
   'A carregar...': 'm012',
   'A contar...': 'm013',
   'A criar...': 'm014',
-  'A embalagem já foi registada nesta sessão.': 'm015',
+  'A embalagem já foi registada neste inventário.': 'm015',
   'A expirar': 'm016',
-  'A exportação fica sempre acessível na barra superior para guardar a sessão a qualquer momento.':
+  'A exportação fica sempre acessível na barra superior para guardar o inventário a qualquer momento.':
       'm017',
   'A leitura não produziu um registo válido.': 'm018',
-  'A lista principal adapta-se ao estado da sessão. Mesmo vazia, continua a ser o ponto de referência do que já foi contado.':
+  'A lista principal adapta-se ao estado do inventário. Mesmo vazia, continua a ser o ponto de referência do que já foi contado.':
       'm019',
-  'A pesquisa abre aqui e permite filtrar produtos ou leituras sem sair da sessão atual.':
+  'A pesquisa abre aqui e permite filtrar produtos ou leituras sem sair do inventário atual.':
       'm020',
   'A pesquisa não encontrou produtos ou leituras com esse termo.': 'm021',
   'A pesquisa online está desligada por defeito. Quando ': 'm022',
@@ -37,7 +37,7 @@ const legacyMessageKeys = <String, String>{
   'Abrir o scanner': 'm028',
   'Abrir scanner ao entrar': 'm029',
   'Ainda não há leituras': 'm030',
-  'Ainda não há sessões': 'm031',
+  'Ainda não há inventários': 'm031',
   'Ajuste inventário, backups e leitor': 'm032',
   'Antecedência': 'm033',
   'Antecedência (dias)': 'm034',
@@ -45,7 +45,7 @@ const legacyMessageKeys = <String, String>{
   'Ao desligar, o botão Exportar abre diretamente a gravação.': 'm036',
   'Apagar': 'm037',
   'Apagar leitura': 'm038',
-  'Apagar sessão': 'm039',
+  'Apagar inventário': 'm039',
   'Aponte para o Data Matrix dentro da moldura.': 'm040',
   'Aponte para o código de barras dentro da moldura.': 'm041',
   'Apresentação': 'm042',
@@ -70,8 +70,8 @@ const legacyMessageKeys = <String, String>{
   'Começar contagem': 'm057',
   'Confirme a permissão e tente novamente.': 'm058',
   'Copiar texto': 'm059',
-  'Criar nova sessão': 'm060',
-  'Crie a primeira sessão para começar a contar embalagens.': 'm061',
+  'Criar novo inventário': 'm060',
+  'Crie a primeiro inventário para começar a contar embalagens.': 'm061',
   'CÓPIA DE SEGURANÇA': 'm062',
   'Câmara indisponível': 'm063',
   'Código': 'm064',
@@ -83,7 +83,7 @@ const legacyMessageKeys = <String, String>{
   'Data Matrix': 'm070',
   'Defina o modelo de exportação personalizada': 'm071',
   'Definições': 'm072',
-  'Definições da sessão': 'm073',
+  'Definições do inventário': 'm073',
   'Definições rápidas': 'm074',
   'Detetado': 'm075',
   'Dosagem': 'm076',
@@ -91,7 +91,7 @@ const legacyMessageKeys = <String, String>{
   'EXPORTAÇÃO': 'm078',
   'Erro ao listar sessoes: \$error': 'm079',
   'Escolha formato e conteúdo do ficheiro': 'm080',
-  'Escolha rapidamente CSV, JSON ou TXT. O tour abre esta página a partir da sessão para mostrar o fluxo real.':
+  'Escolha rapidamente CSV, JSON ou TXT. O tour abre esta página a partir do inventário para mostrar o fluxo real.':
       'm081',
   'Escolha um nome simples para identificar onde está a fazer a contagem.':
       'm082',
@@ -102,7 +102,7 @@ const legacyMessageKeys = <String, String>{
       'm086',
   'Estado do catálogo': 'm087',
   'Estado do catálogo CSV': 'm088',
-  'Estas opções prevalecem sobre o default global da aplicação para esta sessão.':
+  'Estas opções prevalecem sobre o default global da aplicação para este inventário.':
       'm089',
   'Este botão abre o scanner. É aqui que começa o registo das embalagens.':
       'm090',
@@ -114,17 +114,17 @@ const legacyMessageKeys = <String, String>{
   'Ex: Prateleira A1, Balcão, Armazém': 'm094',
   'Exportar backup': 'm095',
   'Exportar dados': 'm096',
-  'Exportar sessão': 'm097',
+  'Exportar inventário': 'm097',
   'FI URL': 'm098',
   'FORMATO DE SAÍDA': 'm099',
   'Falha ao abrir a câmara': 'm100',
-  'Falha ao carregar sessões: \$error': 'm101',
-  'Falha ao criar a sessão: \$error': 'm102',
+  'Falha ao carregar inventários: \$error': 'm101',
+  'Falha ao criar o inventário: \$error': 'm102',
   'Falha ao exportar backup: \$error': 'm103',
   'Falha ao importar CSV: \$error': 'm104',
   'Falha ao importar backup: \$error': 'm105',
   'Fechar': 'm106',
-  'Fica guardado para esta sessão e aplica-se quando mudar para Barras.':
+  'Fica guardado para este inventário e aplica-se quando mudar para Barras.':
       'm107',
   'Ficheiro guardado.': 'm108',
   'Filtrar produtos...': 'm109',
@@ -179,14 +179,14 @@ const legacyMessageKeys = <String, String>{
   'Modo de leitura': 'm157',
   'Modo padrão ou personalizado': 'm158',
   'Mostrar tutorial automaticamente': 'm159',
-  'NOME DA SESSÃO': 'm160',
+  'NOME DO INVENTÁRIO': 'm160',
   'Na faixa inferior do scanner pode alternar entre Data Matrix, Barras e ligar ou desligar manualmente a lanterna.':
       'm161',
   'Nas definições pode relançar o tutorial sempre que precisar, sem mexer nos dados de inventário.':
       'm162',
   'Nenhum CSV importado': 'm163',
   'Nome': 'm164',
-  'Nova sessão': 'm165',
+  'Novo inventário': 'm165',
   'O scanner falhou ao iniciar corretamente.': 'm166',
   'Os links oficiais mantêm a estrutura estável mesmo sem catálogo ou sem rede. Quando existirem URLs oficiais, pode abri-las a partir daqui.':
       'm167',
@@ -198,7 +198,7 @@ const legacyMessageKeys = <String, String>{
   'Pesquisar rápido': 'm173',
   'Pode alternar entre a vista agregada de produtos e o histórico de leituras individuais.':
       'm174',
-  'Pode usar o formato padrão ou um template TXT personalizado com variáveis reais da sessão.':
+  'Pode usar o formato padrão ou um template TXT personalizado com variáveis reais do inventário.':
       'm175',
   'Poderá exportar os dados e limpar as contagens a qualquer momento após começar.':
       'm176',
@@ -210,11 +210,11 @@ const legacyMessageKeys = <String, String>{
   'Próximo passo': 'm182',
   'QTD': 'm183',
   'Qtd': 'm184',
-  'Quando alterna para Leituras, vê o histórico detalhado do que entrou na sessão.':
+  'Quando alterna para Leituras, vê o histórico detalhado do que entrou no inventário.':
       'm185',
-  'Quando criar a primeira sessão, pode voltar a abrir este tutorial para ver o fluxo completo de contagem, scanner e exportação.':
+  'Quando criar a primeiro inventário, pode voltar a abrir este tutorial para ver o fluxo completo de contagem, scanner e exportação.':
       'm186',
-  'Quando estiver satisfeito com o formato, use este botão para exportar a sessão.':
+  'Quando estiver satisfeito com o formato, use este botão para exportar o inventário.':
       'm187',
   'Quantidade': 'm188',
   'Quantidade para código de barras': 'm189',
@@ -228,18 +228,18 @@ const legacyMessageKeys = <String, String>{
   'Retomar trabalho': 'm197',
   'Retome para continuar a leitura.': 'm198',
   'Scanner em pausa': 'm199',
-  'Se já existir uma sessão, pode tocar no cartão para retomar a contagem onde ficou.':
+  'Se já existir um inventário, pode tocar no cartão para retomar a contagem onde ficou.':
       'm200',
   'Sem catálogo': 'm201',
   'Sem detalhes adicionais': 'm202',
   'Sem leituras para este produto': 'm203',
   'Sem número de série': 'm204',
   'Sem resultados': 'm205',
-  'Sessão': 'm206',
-  'Sessão: pedir quantidade nas barras': 'm207',
-  'Sessão: quantidade em barras ativa': 'm208',
-  'Sessão: quantidade em barras desativada': 'm209',
-  'Sessões de inventário': 'm210',
+  'Inventário': 'm206',
+  'Inventário: pedir quantidade nas barras': 'm207',
+  'Inventário: quantidade em barras ativa': 'm208',
+  'Inventário: quantidade em barras desativada': 'm209',
+  'Inventários': 'm210',
   'Som na leitura': 'm211',
   'Substância': 'm212',
   'Substância ativa': 'm213',
@@ -257,9 +257,9 @@ const legacyMessageKeys = <String, String>{
   'Titular / laboratório': 'm224',
   'Todos': 'm225',
   'Tutorial atualizado': 'm226',
-  'Use este backup para migrar sessões, leituras, catálogo e preferências entre instalações da app.':
+  'Use este backup para migrar inventários, leituras, catálogo e preferências entre instalações da app.':
       'm227',
-  'Use este botão para começar uma nova contagem sem perder o histórico das sessões anteriores.':
+  'Use este botão para começar uma nova contagem sem perder o histórico dos inventários anteriores.':
       'm228',
   'Use os filtros para se concentrar em produtos a expirar, por resolver, ou ver tudo de uma vez.':
       'm229',
@@ -276,7 +276,7 @@ const legacyMessageKeys = <String, String>{
   'dart:io': 'm240',
   'dart:math': 'm241',
   'dart:ui': 'm242',
-  'sessões de inventário': 'm243',
+  'inventários': 'm243',
   'tourBackButton': 'm244',
   'tourNextButton': 'm245',
   'tourSkipButton': 'm246',
@@ -296,9 +296,9 @@ const legacyMessageKeys = <String, String>{
   '\$reads leituras': 'm259',
   ' Avisos: \$warning': 'm260',
   'CSV importado: \$medicines medicamentos, \$codes códigos.\$warnings': 'm261',
-  'Backup exportado: \$sessions sessões, \$reads leituras, \$medicines medicamentos. Local: \$path':
+  'Backup exportado: \$sessions inventários, \$reads leituras, \$medicines medicamentos. Local: \$path':
       'm262',
-  'Backup importado: \$sessions sessões, \$reads leituras e \$medicines medicamentos.':
+  'Backup importado: \$sessions inventários, \$reads leituras e \$medicines medicamentos.':
       'm263',
   '\$days dias': 'm264',
   'Última importação: \$date': 'm265',
@@ -366,18 +366,18 @@ const recentMessageKeys = <String, String>{
   'Limite de 3 fotos atingido.': 'm318',
   'Confirme apenas o que está visível nesta face da caixa.': 'm319',
   'Identificação confirmada': 'm320',
-  'Sessões': 'm321',
+  'Inventários': 'm321',
   'Escolha onde vai contar.': 'm322',
   'Rever tutorial': 'm323',
   'Erro ao listar sessoes: \$error': 'm324',
-  'Crie a primeira sessão para começar a contagem. Depois pode relançar este tutorial para ver o scanner e a exportação.':
+  'Crie a primeiro inventário para começar a contagem. Depois pode relançar este tutorial para ver o scanner e a exportação.':
       'm325',
   'Comece uma contagem': 'm326',
-  'Cada sessão corresponde a um local ou momento de contagem.': 'm327',
-  'Criar sessão': 'm328',
-  'Nova sessão cria uma contagem para um local ou momento.': 'm329',
-  'Retomar sessão': 'm330',
-  'Toque numa sessão para continuar a contagem onde ficou.': 'm331',
+  'Cado inventário corresponde a um local ou momento de contagem.': 'm327',
+  'Criar inventário': 'm328',
+  'Novo inventário cria uma contagem para um local ou momento.': 'm329',
+  'Retomar inventário': 'm330',
+  'Toque num inventário para continuar a contagem onde ficou.': 'm331',
   'Leitura automática': 'm332',
   'O leitor reconhece barras e Data Matrix. Arraste a lista para ajustar o espaço da câmara.':
       'm333',
