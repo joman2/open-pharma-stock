@@ -4,16 +4,22 @@ import 'app_tour_targets.dart';
 
 enum AppTourPage { sessions, inventory, export, settings, productDetail }
 
-enum AppTourStartOrigin { automatic, manualReplay }
+/// Como o tutorial começou: sozinho na primeira visita, pelo botão
+/// "Ver tutorial novamente" ou pelo botão de ajuda ("?") de um ecrã.
+enum AppTourStartOrigin { automatic, manualReplay, pageHelp }
 
-enum AppTourActionId {
-  openSearch,
-  openScanner,
-  closeScanner,
-  showProductsTab,
-  showReadsTab,
-  openExport,
+/// Tutoriais disponíveis: o geral e um por ecrã.
+enum AppTourTopic {
+  general,
+  sessions,
+  inventory,
+  reader,
+  export,
+  settings,
+  productDetail,
 }
+
+enum AppTourActionId { openScanner, closeScanner, showProductsTab, openExport }
 
 @immutable
 class AppTourStep {
@@ -26,6 +32,7 @@ class AppTourStep {
     this.enterActionId,
     this.allowBack = true,
     this.nextLabel = 'Seguinte',
+    this.optional = false,
   });
 
   final String id;
@@ -36,6 +43,24 @@ class AppTourStep {
   final AppTourActionId? enterActionId;
   final bool allowBack;
   final String nextLabel;
+
+  /// Passo que só aparece se o alvo estiver visível quando o tutorial do
+  /// ecrã começa (por exemplo, opções que dependem do destino escolhido).
+  final bool optional;
+
+  AppTourStep copyWith({String? nextLabel}) {
+    return AppTourStep(
+      id: id,
+      page: page,
+      title: title,
+      description: description,
+      targetId: targetId,
+      enterActionId: enterActionId,
+      allowBack: allowBack,
+      nextLabel: nextLabel ?? this.nextLabel,
+      optional: optional,
+    );
+  }
 }
 
 @immutable

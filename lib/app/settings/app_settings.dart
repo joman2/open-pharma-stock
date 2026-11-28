@@ -43,7 +43,7 @@ class AppSettingsState {
     this.lastDismissedTourVersion,
   });
 
-  static const currentTourVersion = 2;
+  static const currentTourVersion = 3;
 
   static const defaultCustomTxtTemplate =
       'Inventário: {{sessao}}\n'

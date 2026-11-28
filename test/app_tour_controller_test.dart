@@ -41,40 +41,47 @@ void main() {
     );
   }
 
-  test(
-    'manual tour with zero sessions stays on sessions/settings flow only',
-    () async {
-      final controller = await createController();
-
-      final steps = await controller.buildStepsForTesting(
-        AppTourStartOrigin.manualReplay,
-      );
-
-      expect(steps.any((step) => step.page == AppTourPage.inventory), isFalse);
-      expect(steps.any((step) => step.page == AppTourPage.export), isFalse);
-      expect(steps.any((step) => step.id == 'sessions.await_session'), isTrue);
-      expect(steps.first.id, 'sessions.new_session');
-      expect(steps.any((step) => step.page == AppTourPage.settings), isTrue);
-    },
-  );
-
-  test('automatic first-run is a short start flow', () async {
+  test('general tour without inventories stays on the start screen', () async {
     final controller = await createController();
+
+    final steps = await controller.buildStepsForTesting(
+      AppTourStartOrigin.manualReplay,
+    );
+
+    expect(steps.map((step) => step.id), [
+      'sessions.new_session',
+      'general.open_reader',
+      'general.point',
+      'general.mistake',
+      'general.export',
+      'general.help',
+    ]);
+    expect(steps.every((step) => step.page == AppTourPage.sessions), isTrue);
+    expect(steps.every((step) => step.enterActionId == null), isTrue);
+    expect(steps.last.nextLabel, 'Terminar');
+  });
+
+  test('automatic first-run is short and never opens the camera', () async {
+    final repository = InMemoryInventoryRepository();
+    await repository.createSession('Prateleira A');
+    final controller = await createController(repository: repository);
 
     final steps = await controller.buildStepsForTesting(
       AppTourStartOrigin.automatic,
     );
 
-    expect(steps, hasLength(2));
-    expect(steps.map((step) => step.id), [
-      'sessions.new_session',
-      'sessions.fab',
-    ]);
+    expect(steps.length, inInclusiveRange(4, 6));
+    expect(steps.first.id, 'sessions.new_session');
+    expect(steps.every((step) => step.page == AppTourPage.sessions), isTrue);
+    expect(
+      steps.any((step) => step.enterActionId == AppTourActionId.openScanner),
+      isFalse,
+    );
     expect(steps.last.nextLabel, 'Começar');
   });
 
   test(
-    'manual tour with an existing session includes inventory and export',
+    'general tour replay with an inventory shows the real screens',
     () async {
       final repository = InMemoryInventoryRepository();
       await repository.createSession('Prateleira A');
@@ -83,9 +90,118 @@ void main() {
       final steps = await controller.buildStepsForTesting(
         AppTourStartOrigin.manualReplay,
       );
+      final byId = {for (final step in steps) step.id: step};
 
-      expect(steps.any((step) => step.page == AppTourPage.inventory), isTrue);
-      expect(steps.any((step) => step.page == AppTourPage.export), isTrue);
+      expect(steps, hasLength(6));
+      expect(byId['general.open_reader']!.page, AppTourPage.inventory);
+      expect(
+        byId['general.point']!.targetId,
+        AppTourTargetId.inventoryScannerCamera,
+      );
+      // Os passos do leitor abrem o leitor antes de apontar para ele.
+      expect(byId['general.point']!.enterActionId, AppTourActionId.openScanner);
+      expect(
+        byId['general.mistake']!.enterActionId,
+        AppTourActionId.openScanner,
+      );
+      expect(byId['general.export']!.page, AppTourPage.export);
+      expect(byId['general.export']!.enterActionId, AppTourActionId.openExport);
+      expect(steps.last.page, AppTourPage.sessions);
+    },
+  );
+
+  test('every page has a short tour that stays on that page', () async {
+    final controller = await createController();
+    const pages = {
+      AppTourTopic.sessions: AppTourPage.sessions,
+      AppTourTopic.inventory: AppTourPage.inventory,
+      AppTourTopic.reader: AppTourPage.inventory,
+      AppTourTopic.export: AppTourPage.export,
+      AppTourTopic.settings: AppTourPage.settings,
+      AppTourTopic.productDetail: AppTourPage.productDetail,
+    };
+    for (final entry in pages.entries) {
+      final steps = controller.pageStepsFor(entry.key);
+      expect(steps.length, inInclusiveRange(3, 8), reason: '${entry.key}');
+      expect(
+        steps.every((step) => step.page == entry.value),
+        isTrue,
+        reason: '${entry.key}',
+      );
+    }
+    final readerSteps = controller.pageStepsFor(AppTourTopic.reader);
+    expect(
+      readerSteps.every(
+        (step) => step.enterActionId == AppTourActionId.openScanner,
+      ),
+      isTrue,
+    );
+  });
+
+  test('every tour target is used by some step', () async {
+    final repository = InMemoryInventoryRepository();
+    await repository.createSession('Prateleira A');
+    final controller = await createController(repository: repository);
+    final used = <AppTourTargetId>{
+      for (final step in await controller.buildStepsForTesting(
+        AppTourStartOrigin.manualReplay,
+      ))
+        ?step.targetId,
+      for (final topic in AppTourTopic.values)
+        for (final step in controller.pageStepsFor(topic)) ?step.targetId,
+    };
+    expect(used, AppTourTargetId.values.toSet());
+  });
+
+  testWidgets(
+    'page tour drops hidden optional steps and keeps general tour state',
+    (tester) async {
+      final controller = await createController();
+      Widget anchor(AppTourTargetId id, {double height = 40}) =>
+          TourTargetAnchor(
+            targetId: id,
+            child: SizedBox(width: 100, height: height),
+          );
+      await tester.pumpWidget(
+        AppTourScope(
+          controller: controller,
+          child: MaterialApp(
+            navigatorKey: controller.navigatorKey,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  anchor(AppTourTargetId.exportFormatSection),
+                  anchor(AppTourTargetId.exportModeSection, height: 0),
+                  anchor(AppTourTargetId.exportPreviewSection),
+                  anchor(AppTourTargetId.exportSaveButton),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final start = controller.startPageTour(AppTourTopic.export);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await start;
+
+      expect(controller.value.isActive, isTrue);
+      expect(controller.value.origin, AppTourStartOrigin.pageHelp);
+      expect(controller.value.steps.map((step) => step.id), [
+        'export.destination',
+        'export.preview',
+        'export.save',
+      ]);
+      expect(controller.value.steps.last.nextLabel, 'Terminar');
+
+      await controller.skip();
+      expect(controller.value.isActive, isFalse);
+      expect(
+        controller.settingsController.value.lastDismissedTourVersion,
+        isNull,
+      );
     },
   );
 
@@ -122,7 +238,7 @@ void main() {
                 child: Transform.translate(
                   offset: const Offset(0, -30),
                   child: SizedBox(
-                    key: targets.keyOf(AppTourTargetId.inventoryReadsList),
+                    key: targets.keyOf(AppTourTargetId.inventoryProductsList),
                     width: 100,
                     height: 100,
                   ),
@@ -134,7 +250,7 @@ void main() {
       ),
     );
 
-    final rect = targets.rectOf(AppTourTargetId.inventoryReadsList);
+    final rect = targets.rectOf(AppTourTargetId.inventoryProductsList);
     expect(rect, isNotNull);
     expect(rect!.height, 10);
   });

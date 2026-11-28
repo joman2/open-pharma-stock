@@ -18,6 +18,7 @@ import '../../../app/tour/app_tour_controller.dart';
 import '../../../app/tour/app_tour_scope.dart';
 import '../../../app/tour/app_tour_state.dart';
 import '../../../app/tour/app_tour_targets.dart';
+import '../../../app/tour/tour_help_button.dart';
 import '../../../core/gs1/scan_normalizer.dart';
 import '../../../core/sound/sound_player.dart';
 import '../../../export/file_profile.dart';
@@ -485,14 +486,12 @@ class _InventoryPageState extends State<InventoryPage>
     if (controller == null) {
       return;
     }
-    controller.registerAction(AppTourActionId.openSearch, _openSearchForTour);
     controller.registerAction(AppTourActionId.openScanner, _openScannerForTour);
     controller.registerAction(AppTourActionId.closeScanner, _closeScanner);
     controller.registerAction(
       AppTourActionId.showProductsTab,
       _showProductsTab,
     );
-    controller.registerAction(AppTourActionId.showReadsTab, _showReadsTab);
     controller.registerAction(AppTourActionId.openExport, _openExportForTour);
   }
 
@@ -547,11 +546,9 @@ class _InventoryPageState extends State<InventoryPage>
     if (controller == null) {
       return;
     }
-    controller.unregisterAction(AppTourActionId.openSearch);
     controller.unregisterAction(AppTourActionId.openScanner);
     controller.unregisterAction(AppTourActionId.closeScanner);
     controller.unregisterAction(AppTourActionId.showProductsTab);
-    controller.unregisterAction(AppTourActionId.showReadsTab);
     controller.unregisterAction(AppTourActionId.openExport);
   }
 
@@ -571,33 +568,21 @@ class _InventoryPageState extends State<InventoryPage>
     });
   }
 
-  Future<void> _showReadsTab() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    await _closeScanner();
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _activeTab = InventoryTab.recentReads;
-    });
-  }
-
   Future<void> _openExportForTour() async {
     if (_isExporting) {
+      return;
+    }
+    // A câmara não fica ligada por baixo da exportação.
+    if (_scannerOpen) {
+      await _closeScanner();
+    }
+    if (!mounted) {
       return;
     }
     unawaited(_openExportFlow());
     await WidgetsBinding.instance.endOfFrame;
     await WidgetsBinding.instance.endOfFrame;
     _tourController?.markPageVisible(AppTourPage.export);
-  }
-
-  Future<void> _openSearchForTour() async {
-    if (_isSearching) {
-      return;
-    }
-    _toggleSearch();
-    await WidgetsBinding.instance.endOfFrame;
   }
 
   Future<void> _loadItems() async {
@@ -2040,29 +2025,23 @@ class _InventoryPageState extends State<InventoryPage>
   Widget _buildRecentReadsTab() {
     final events = _filteredEvents;
     if (events.isEmpty) {
-      return TourTargetAnchor(
-        targetId: AppTourTargetId.inventoryReadsList,
-        child: _EmptyState(
-          query: _searchController.text,
-          onClearQuery: _clearSearch,
-        ),
+      return _EmptyState(
+        query: _searchController.text,
+        onClearQuery: _clearSearch,
       );
     }
 
-    return TourTargetAnchor(
-      targetId: AppTourTargetId.inventoryReadsList,
-      child: Column(
-        children: events.map((event) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: _ReadCard(
-              event: event,
-              resolution: _resolutionForCode(event.productCode, event.codeType),
-              onDelete: event.isDeleted ? null : () => _deleteEvent(event),
-            ),
-          );
-        }).toList(),
-      ),
+    return Column(
+      children: events.map((event) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: _ReadCard(
+            event: event,
+            resolution: _resolutionForCode(event.productCode, event.codeType),
+            onDelete: event.isDeleted ? null : () => _deleteEvent(event),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -2160,21 +2139,18 @@ class _InventoryPageState extends State<InventoryPage>
                       SizedBox(width: context.s(8)),
                       Expanded(
                         child: _isSearching
-                            ? TourTargetAnchor(
-                                targetId: AppTourTargetId.inventorySearchField,
-                                child: TextField(
-                                  controller: _searchController,
-                                  autofocus: true,
-                                  decoration: InputDecoration(
-                                    hintText: context.tr('Filtrar produtos...'),
-                                    prefixIcon: Icon(Icons.search),
-                                  ),
+                            ? TextField(
+                                controller: _searchController,
+                                autofocus: true,
+                                decoration: InputDecoration(
+                                  hintText: context.tr('Filtrar produtos...'),
+                                  prefixIcon: Icon(Icons.search),
                                 ),
                               )
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
+                                  MarqueeText(
                                     widget.session.name,
                                     style: Theme.of(
                                       context,
@@ -2191,6 +2167,7 @@ class _InventoryPageState extends State<InventoryPage>
                               ),
                       ),
                       SizedBox(width: context.s(8)),
+                      const TourHelpButton(topic: AppTourTopic.inventory),
                       TourTargetAnchor(
                         targetId: AppTourTargetId.inventorySearchButton,
                         child: SizedBox.square(
@@ -2215,27 +2192,24 @@ class _InventoryPageState extends State<InventoryPage>
                           ),
                         ),
                       ),
-                      TourTargetAnchor(
-                        targetId: AppTourTargetId.inventoryMenuButton,
-                        child: PopupMenuButton<String>(
-                          onSelected: (value) {
-                            if (value == 'session_settings') {
-                              _openSessionSettingsSheet();
-                            } else if (value == 'delete_session') {
-                              _confirmDeleteSession();
-                            }
-                          },
-                          itemBuilder: (context) => const [
-                            PopupMenuItem(
-                              value: 'session_settings',
-                              child: Text('Definições do inventário'),
-                            ),
-                            PopupMenuItem(
-                              value: 'delete_session',
-                              child: Text('Apagar inventário'),
-                            ),
-                          ],
-                        ),
+                      PopupMenuButton<String>(
+                        onSelected: (value) {
+                          if (value == 'session_settings') {
+                            _openSessionSettingsSheet();
+                          } else if (value == 'delete_session') {
+                            _confirmDeleteSession();
+                          }
+                        },
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(
+                            value: 'session_settings',
+                            child: Text('Definições do inventário'),
+                          ),
+                          PopupMenuItem(
+                            value: 'delete_session',
+                            child: Text('Apagar inventário'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -2294,10 +2268,8 @@ class _InventoryPageState extends State<InventoryPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        MarqueeText(
                           widget.session.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.titleMedium,
                         ),
                         AnimatedCount(
@@ -2309,7 +2281,7 @@ class _InventoryPageState extends State<InventoryPage>
                       ],
                     ),
                   ),
-                  SizedBox(width: context.s(8)),
+                  const TourHelpButton(topic: AppTourTopic.reader),
                   TourTargetAnchor(
                     targetId: AppTourTargetId.inventoryScannerFab,
                     child: Pressable(
@@ -2330,30 +2302,36 @@ class _InventoryPageState extends State<InventoryPage>
                 ],
               ),
               SizedBox(height: context.s(12)),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0.08, 0),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
+              TourTargetAnchor(
+                targetId: AppTourTargetId.inventoryScannerLastRead,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween(
+                        begin: const Offset(0.08, 0),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
                   ),
+                  layoutBuilder: (current, previous) =>
+                      Stack(children: [...previous, ?current]),
+                  child: last == null
+                      ? const _LastReadCard.empty(key: ValueKey('empty'))
+                      : _LastReadCard(
+                          key: ValueKey(last.id),
+                          name: _displayNameFor(
+                            last.productCode,
+                            last.codeType,
+                          ),
+                          total: _quantityFor(last.productCode, last.codeType),
+                          onUndo: () => _undoRead(last),
+                        ),
                 ),
-                layoutBuilder: (current, previous) =>
-                    Stack(children: [...previous, ?current]),
-                child: last == null
-                    ? const _LastReadCard.empty(key: ValueKey('empty'))
-                    : _LastReadCard(
-                        key: ValueKey(last.id),
-                        name: _displayNameFor(last.productCode, last.codeType),
-                        total: _quantityFor(last.productCode, last.codeType),
-                        onUndo: () => _undoRead(last),
-                      ),
               ),
               SizedBox(height: context.s(18)),
               Text('Produtos contados', style: theme.textTheme.labelLarge),
@@ -2392,63 +2370,68 @@ class _InventoryPageState extends State<InventoryPage>
           final cameraHeight = constraints.maxHeight * _cameraFraction;
           return Column(
             children: [
-              AnimatedBuilder(
-                animation: _scannerReveal,
-                builder: (context, child) {
-                  final t = Curves.easeOutCubic.transform(_scannerReveal.value);
-                  return ClipRect(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      heightFactor: t,
-                      child: Opacity(opacity: t, child: child),
-                    ),
-                  );
-                },
-                child: SizedBox(
-                  height: cameraHeight,
-                  child: Padding(
-                    padding: EdgeInsets.zero,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ColoredBox(
-                          color: Colors.black,
-                          child: _buildCameraPreview(),
-                        ),
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          right: 8,
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child:
-                                    ValueListenableBuilder<
-                                      _ScannerOverlayViewState
-                                    >(
-                                      valueListenable: _scannerOverlay,
-                                      builder: (context, overlay, child) {
-                                        return _ScannerOverlay(
-                                          visualState: overlay.visualState,
-                                          title: overlay.title,
-                                          feedback: overlay.feedbackText,
-                                        );
-                                      },
-                                    ),
-                              ),
-                              const SizedBox(width: 8),
-                              TourTargetAnchor(
-                                targetId:
-                                    AppTourTargetId.inventoryScannerTorchButton,
-                                child: _TorchButton(
-                                  controller: _cameraController,
-                                  scannerOpen: _scannerOpen,
-                                ),
-                              ),
-                            ],
+              TourTargetAnchor(
+                targetId: AppTourTargetId.inventoryScannerCamera,
+                child: AnimatedBuilder(
+                  animation: _scannerReveal,
+                  builder: (context, child) {
+                    final t = Curves.easeOutCubic.transform(
+                      _scannerReveal.value,
+                    );
+                    return ClipRect(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        heightFactor: t,
+                        child: Opacity(opacity: t, child: child),
+                      ),
+                    );
+                  },
+                  child: SizedBox(
+                    height: cameraHeight,
+                    child: Padding(
+                      padding: EdgeInsets.zero,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ColoredBox(
+                            color: Colors.black,
+                            child: _buildCameraPreview(),
                           ),
-                        ),
-                      ],
+                          Positioned(
+                            top: 8,
+                            left: 8,
+                            right: 8,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child:
+                                      ValueListenableBuilder<
+                                        _ScannerOverlayViewState
+                                      >(
+                                        valueListenable: _scannerOverlay,
+                                        builder: (context, overlay, child) {
+                                          return _ScannerOverlay(
+                                            visualState: overlay.visualState,
+                                            title: overlay.title,
+                                            feedback: overlay.feedbackText,
+                                          );
+                                        },
+                                      ),
+                                ),
+                                const SizedBox(width: 8),
+                                TourTargetAnchor(
+                                  targetId: AppTourTargetId
+                                      .inventoryScannerTorchButton,
+                                  child: _TorchButton(
+                                    controller: _cameraController,
+                                    scannerOpen: _scannerOpen,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2847,15 +2830,14 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.headlineSmall,
                             ),
-                            Text(
+                            MarqueeText(
                               '${widget.sessionName} · $count',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodyMedium,
                             ),
                           ],
                         ),
                       ),
+                      const TourHelpButton(topic: AppTourTopic.export),
                     ],
                   ),
                   SizedBox(height: context.s(20)),
@@ -3051,7 +3033,7 @@ class _ProductCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    MarqueeText(
                       metadata?.displayName ?? item.productCode,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
@@ -3676,12 +3658,7 @@ class _LastReadCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  name!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
-                ),
+                MarqueeText(name!, style: theme.textTheme.titleSmall),
                 AnimatedCount(
                   total == 1 ? '1 embalagem' : '$total embalagens',
                   style: theme.textTheme.bodySmall,

@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/theme/app_theme.dart';
+import '../../../app/tour/app_tour_state.dart';
 import '../../../app/tour/app_tour_targets.dart';
+import '../../../app/tour/tour_help_button.dart';
 import '../../../l10n/localized_text.dart';
 import '../../medication_catalog/application/lookup_hints.dart';
 import '../../medication_catalog/domain/medication_enrichment_service.dart';
@@ -336,6 +338,9 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
   @override
   Widget build(BuildContext context) {
     final metadata = _resolution?.medication?.entry;
+    final firstActiveEvent = _events
+        .where((event) => !event.isDeleted)
+        .firstOrNull;
     final photoAvailable =
         (kIsWeb && const bool.fromEnvironment('ENABLE_BOX_OCR')) ||
         widget.boxOcrService != null;
@@ -377,6 +382,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                     ],
                   ),
                 ),
+                const TourHelpButton(topic: AppTourTopic.productDetail),
               ],
             ),
             SizedBox(height: context.s(20)),
@@ -402,25 +408,28 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                 ),
               )
             else if (!_photoIdentificationBusy)
-              Row(
-                children: [
-                  if (photoAvailable)
+              TourTargetAnchor(
+                targetId: AppTourTargetId.productDetailIdentifyActions,
+                child: Row(
+                  children: [
+                    if (photoAvailable)
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _identifyFromPhoto,
+                          icon: const Icon(Icons.camera_alt_outlined),
+                          label: const Text('Fotografar caixa'),
+                        ),
+                      ),
+                    if (photoAvailable) SizedBox(width: context.s(10)),
                     Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _identifyFromPhoto,
-                        icon: const Icon(Icons.camera_alt_outlined),
-                        label: const Text('Fotografar caixa'),
+                      child: OutlinedButton.icon(
+                        onPressed: _openManualEntry,
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Preencher dados'),
                       ),
                     ),
-                  if (photoAvailable) SizedBox(width: context.s(10)),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _openManualEntry,
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Preencher dados'),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             if (photoAvailable) SizedBox(height: context.s(16)),
             TourTargetAnchor(
@@ -561,6 +570,9 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                       padding: EdgeInsets.only(bottom: context.s(12)),
                       child: _EventCard(
                         event: event,
+                        // Só a primeira leitura ativa leva o alvo do tutorial
+                        // (cada alvo só pode existir uma vez no ecrã).
+                        anchorDelete: identical(event, firstActiveEvent),
                         onDelete: event.isDeleted
                             ? null
                             : () => _deleteEvent(event),
@@ -1028,9 +1040,11 @@ class _EventCard extends StatelessWidget {
     required this.event,
     required this.onDelete,
     required this.onShowRaw,
+    this.anchorDelete = false,
   });
 
   final ScanEvent event;
+  final bool anchorDelete;
   final VoidCallback? onDelete;
   final VoidCallback onShowRaw;
 
@@ -1060,13 +1074,19 @@ class _EventCard extends StatelessWidget {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                TourTargetAnchor(
-                  targetId: AppTourTargetId.productDetailDeleteAction,
-                  child: IconButton(
+                if (anchorDelete)
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.productDetailDeleteAction,
+                    child: IconButton(
+                      onPressed: onDelete,
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  )
+                else
+                  IconButton(
                     onPressed: onDelete,
                     icon: const Icon(Icons.delete_outline),
                   ),
-                ),
               ],
             ),
             if (event.lot != null && event.lot!.isNotEmpty)

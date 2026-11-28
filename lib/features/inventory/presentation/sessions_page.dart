@@ -10,7 +10,8 @@ import '../../../app/settings/settings_page.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/ui/motion.dart';
 import '../../../app/tour/app_tour_targets.dart';
-import '../../../app/tour/app_tour_scope.dart';
+import '../../../app/tour/app_tour_state.dart';
+import '../../../app/tour/tour_help_button.dart';
 import '../../../l10n/localized_text.dart';
 import '../../../export/inventory_exporter.dart';
 import '../domain/inventory_repository.dart';
@@ -229,6 +230,10 @@ class _SessionsPageState extends State<SessionsPage> {
                           ],
                         ),
                       ),
+                      const TourHelpButton(
+                        topic: AppTourTopic.sessions,
+                        targetId: AppTourTargetId.sessionsHelpButton,
+                      ),
                       TourTargetAnchor(
                         targetId: AppTourTargetId.sessionsSettingsButton,
                         child: IconButton(
@@ -287,9 +292,7 @@ class _SessionsPageState extends State<SessionsPage> {
                             ),
                           )
                         : Column(
-                            children: _sessions.asMap().entries.map((entry) {
-                              final index = entry.key;
-                              final session = entry.value;
+                            children: _sessions.map((session) {
                               final card = Padding(
                                 padding: EdgeInsets.only(bottom: context.s(16)),
                                 child: FutureBuilder<_SessionStats>(
@@ -328,13 +331,6 @@ class _SessionsPageState extends State<SessionsPage> {
                                   },
                                 ),
                               );
-                              if (index == 0) {
-                                return TourTargetAnchor(
-                                  targetId:
-                                      AppTourTargetId.sessionsFirstSessionCard,
-                                  child: card,
-                                );
-                              }
                               return card;
                             }).toList(),
                           ),
@@ -360,12 +356,6 @@ class _SessionsPageState extends State<SessionsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextButton.icon(
-                  onPressed: () =>
-                      AppTourScope.maybeOf(context)?.startManualTour(),
-                  icon: const Icon(Icons.play_circle_outline),
-                  label: const Text('Rever tutorial'),
-                ),
                 TourTargetAnchor(
                   targetId: AppTourTargetId.sessionsNewSessionFab,
                   child: FilledButton.icon(
@@ -631,7 +621,7 @@ class _SessionCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    MarqueeText(
                       session.name,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),

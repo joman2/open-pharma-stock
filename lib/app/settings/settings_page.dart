@@ -22,7 +22,9 @@ import '../../features/inventory/presentation/file_profile_editor.dart';
 import '../../l10n/localized_text.dart';
 import '../theme/app_theme.dart';
 import '../tour/app_tour_scope.dart';
+import '../tour/app_tour_state.dart';
 import '../tour/app_tour_targets.dart';
+import '../tour/tour_help_button.dart';
 import 'app_settings.dart';
 import 'settings_scope.dart';
 
@@ -528,6 +530,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return Scaffold(
           body: SafeArea(
             child: ListView(
+              // Constrói a página toda para o tutorial encontrar cada secção.
+              cacheExtent: 4000,
               padding: EdgeInsets.fromLTRB(
                 context.s(18),
                 context.s(14),
@@ -542,6 +546,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.arrow_back),
                   ),
+                  action: const TourHelpButton(topic: AppTourTopic.settings),
                 ),
                 SizedBox(height: context.s(24)),
                 if (kIsWeb && _pwaStatus != PwaInstallStatus.installed) ...[
@@ -562,170 +567,183 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
                 const _SectionTitle('Leitor'),
                 SizedBox(height: context.s(10)),
-                _SettingsBlock(
-                  children: [
-                    _OptionRow(
-                      icon: Icons.pin_outlined,
-                      title: 'Perguntar quantidade (código de barras)',
-                      trailing: _SelectionPill(
-                        _barcodeQuantityPromptLabel(
-                          settings.barcodeQuantityPrompt,
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.settingsReaderSection,
+                  child: _SettingsBlock(
+                    children: [
+                      _OptionRow(
+                        icon: Icons.pin_outlined,
+                        title: 'Perguntar quantidade (código de barras)',
+                        trailing: _SelectionPill(
+                          _barcodeQuantityPromptLabel(
+                            settings.barcodeQuantityPrompt,
+                          ),
+                        ),
+                        onTap: () => _showBarcodeQuantityPromptSheet(
+                          context,
+                          controller,
+                          settings,
                         ),
                       ),
-                      onTap: () => _showBarcodeQuantityPromptSheet(
-                        context,
-                        controller,
-                        settings,
+                      _OptionRow(
+                        icon: Icons.timer_outlined,
+                        title: 'Intervalo entre leituras iguais',
+                        trailing: _SelectionPill(
+                          '${settings.barcodeRepeatIntervalSeconds} s',
+                        ),
+                        onTap: () => _showBarcodeRepeatIntervalSheet(
+                          context,
+                          controller,
+                          settings,
+                        ),
                       ),
-                    ),
-                    _OptionRow(
-                      icon: Icons.timer_outlined,
-                      title: 'Intervalo entre leituras iguais',
-                      trailing: _SelectionPill(
-                        '${settings.barcodeRepeatIntervalSeconds} s',
+                      _ToggleRow(
+                        icon: Icons.qr_code_scanner_rounded,
+                        title: 'Abrir leitor ao entrar no inventário',
+                        value: settings.openScannerOnSessionEntry,
+                        onChanged: controller.setOpenScannerOnSessionEntry,
                       ),
-                      onTap: () => _showBarcodeRepeatIntervalSheet(
-                        context,
-                        controller,
-                        settings,
+                      _ToggleRow(
+                        icon: Icons.flashlight_on_outlined,
+                        title: 'Lanterna automática',
+                        value: settings.autoTorch,
+                        onChanged: controller.setAutoTorch,
                       ),
-                    ),
-                    _ToggleRow(
-                      icon: Icons.qr_code_scanner_rounded,
-                      title: 'Abrir leitor ao entrar no inventário',
-                      value: settings.openScannerOnSessionEntry,
-                      onChanged: controller.setOpenScannerOnSessionEntry,
-                    ),
-                    _ToggleRow(
-                      icon: Icons.flashlight_on_outlined,
-                      title: 'Lanterna automática',
-                      value: settings.autoTorch,
-                      onChanged: controller.setAutoTorch,
-                    ),
-                    _ToggleRow(
-                      icon: Icons.volume_up_outlined,
-                      title: 'Som na leitura',
-                      value: settings.soundOnRead,
-                      onChanged: controller.setSoundOnRead,
-                    ),
-                    _ToggleRow(
-                      icon: Icons.vibration_outlined,
-                      title: 'Vibrar na leitura',
-                      value: settings.vibrateOnRead,
-                      onChanged: controller.setVibrateOnRead,
-                    ),
-                  ],
+                      _ToggleRow(
+                        icon: Icons.volume_up_outlined,
+                        title: 'Som na leitura',
+                        value: settings.soundOnRead,
+                        onChanged: controller.setSoundOnRead,
+                      ),
+                      _ToggleRow(
+                        icon: Icons.vibration_outlined,
+                        title: 'Vibrar na leitura',
+                        value: settings.vibrateOnRead,
+                        onChanged: controller.setVibrateOnRead,
+                      ),
+                    ],
+                  ),
                 ),
                 SizedBox(height: context.s(24)),
                 const _SectionTitle('Exportação'),
                 SizedBox(height: context.s(10)),
-                _SettingsBlock(
-                  children: [
-                    _OptionRow(
-                      icon: Icons.file_download_outlined,
-                      title: 'Formato preferido',
-                      trailing: _SelectionPill(
-                        _exportPreferenceLabel(settings.exportPreference),
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.settingsExportSection,
+                  child: _SettingsBlock(
+                    children: [
+                      _OptionRow(
+                        icon: Icons.file_download_outlined,
+                        title: 'Formato preferido',
+                        trailing: _SelectionPill(
+                          _exportPreferenceLabel(settings.exportPreference),
+                        ),
+                        onTap: () => _showExportPreferenceSheet(
+                          context,
+                          controller,
+                          settings,
+                        ),
                       ),
-                      onTap: () => _showExportPreferenceSheet(
-                        context,
-                        controller,
-                        settings,
+                      _ToggleRow(
+                        icon: Icons.preview_outlined,
+                        title: 'Pré-visualizar antes de guardar',
+                        value: settings.previewBeforeSaving,
+                        onChanged: controller.setPreviewBeforeSaving,
                       ),
-                    ),
-                    _ToggleRow(
-                      icon: Icons.preview_outlined,
-                      title: 'Pré-visualizar antes de guardar',
-                      value: settings.previewBeforeSaving,
-                      onChanged: controller.setPreviewBeforeSaving,
-                    ),
-                    _OptionRow(
-                      icon: Icons.tune_rounded,
-                      title: 'Dígitos Sifarma',
-                      subtitle: context
-                          .trFormat(r'Código $code · Quantidade $quantity', {
-                            'code': sifarma.codeDigits,
-                            'quantity': sifarma.quantityDigits,
-                          }),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _showSifarmaSheet(context, controller),
-                    ),
-                    _OptionRow(
-                      icon: Icons.text_fields_rounded,
-                      title: 'Modelo TXT',
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const CustomTemplateEditorPage(),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
+                      _OptionRow(
+                        icon: Icons.tune_rounded,
+                        title: 'Dígitos Sifarma',
+                        subtitle: context
+                            .trFormat(r'Código $code · Quantidade $quantity', {
+                              'code': sifarma.codeDigits,
+                              'quantity': sifarma.quantityDigits,
+                            }),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _showSifarmaSheet(context, controller),
+                      ),
+                      _OptionRow(
+                        icon: Icons.text_fields_rounded,
+                        title: 'Modelo TXT',
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const CustomTemplateEditorPage(),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 ),
                 SizedBox(height: context.s(24)),
                 const _SectionTitle('Perfis de ficheiro'),
                 SizedBox(height: context.s(10)),
-                _SettingsBlock(
-                  children: [
-                    for (final profile in settings.fileProfiles)
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.settingsProfilesSection,
+                  child: _SettingsBlock(
+                    children: [
+                      for (final profile in settings.fileProfiles)
+                        _OptionRow(
+                          icon: profile.id == settings.selectedFileProfileId
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.description_outlined,
+                          title: profile.name,
+                          subtitle: profile.layoutLabel,
+                          trailing: const Icon(Icons.edit_outlined),
+                          onTap: () =>
+                              _editFileProfile(controller, settings, profile),
+                        ),
                       _OptionRow(
-                        icon: profile.id == settings.selectedFileProfileId
-                            ? Icons.check_circle_outline_rounded
-                            : Icons.description_outlined,
-                        title: profile.name,
-                        subtitle: profile.layoutLabel,
-                        trailing: const Icon(Icons.edit_outlined),
+                        icon: Icons.add_rounded,
+                        title: 'Novo perfil',
+                        trailing: const Icon(Icons.chevron_right),
                         onTap: () =>
-                            _editFileProfile(controller, settings, profile),
+                            _editFileProfile(controller, settings, null),
                       ),
-                    _OptionRow(
-                      icon: Icons.add_rounded,
-                      title: 'Novo perfil',
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => _editFileProfile(controller, settings, null),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 SizedBox(height: context.s(24)),
                 const _SectionTitle('Validades'),
                 SizedBox(height: context.s(10)),
-                _SettingsBlock(
-                  children: [
-                    _OptionRow(
-                      icon: Icons.today_outlined,
-                      title: 'Validade próxima',
-                      subtitle: 'Marca o que expira dentro deste prazo',
-                      trailing: _SelectionPill(
-                        context.trFormat(r'$days dias', {
-                          'days': settings.expiryAlertDays,
-                        }),
-                      ),
-                      onTap: () =>
-                          _showExpiryDaysSheet(context, controller, settings),
-                    ),
-                    if (widget.inventoryRepository != null)
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.settingsExpirySection,
+                  child: _SettingsBlock(
+                    children: [
                       _OptionRow(
-                        icon: Icons.calendar_month_outlined,
-                        title: 'Lembretes no calendário',
-                        subtitle: 'Exporta um ficheiro .ics',
-                        trailing: _exportingCalendar
-                            ? const _BusyIndicator()
-                            : const Icon(Icons.chevron_right),
+                        icon: Icons.today_outlined,
+                        title: 'Validade próxima',
+                        subtitle: 'Marca o que expira dentro deste prazo',
+                        trailing: _SelectionPill(
+                          context.trFormat(r'$days dias', {
+                            'days': settings.expiryAlertDays,
+                          }),
+                        ),
                         onTap: () =>
-                            _showCalendarSheet(context, controller, settings),
+                            _showExpiryDaysSheet(context, controller, settings),
                       ),
-                  ],
+                      if (widget.inventoryRepository != null)
+                        _OptionRow(
+                          icon: Icons.calendar_month_outlined,
+                          title: 'Lembretes no calendário',
+                          subtitle: 'Exporta um ficheiro .ics',
+                          trailing: _exportingCalendar
+                              ? const _BusyIndicator()
+                              : const Icon(Icons.chevron_right),
+                          onTap: () =>
+                              _showCalendarSheet(context, controller, settings),
+                        ),
+                    ],
+                  ),
                 ),
                 SizedBox(height: context.s(24)),
                 const _SectionTitle('Dados e cópias'),
                 SizedBox(height: context.s(10)),
-                _SettingsBlock(
-                  children: [
-                    TourTargetAnchor(
-                      targetId: AppTourTargetId.settingsCatalogImportButton,
-                      child: _OptionRow(
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.settingsDataSection,
+                  child: _SettingsBlock(
+                    children: [
+                      _OptionRow(
                         icon: Icons.upload_file_outlined,
                         title: (_catalogState?.csvEntryCount ?? 0) == 0
                             ? 'Importar catálogo CSV'
@@ -735,33 +753,30 @@ class _SettingsPageState extends State<SettingsPage> {
                             : const Icon(Icons.chevron_right),
                         onTap: _importCatalog,
                       ),
-                    ),
-                    TourTargetAnchor(
-                      targetId: AppTourTargetId.settingsCatalogStateCard,
-                      child: _CatalogStateRow(
+                      _CatalogStateRow(
                         loading: _loadingCatalogState,
                         state: _catalogState,
                       ),
-                    ),
-                    _OptionRow(
-                      icon: Icons.ios_share_outlined,
-                      title: 'Exportar backup',
-                      subtitle: 'Inventários, catálogo e definições',
-                      trailing: _exportingBackup
-                          ? const _BusyIndicator()
-                          : const Icon(Icons.chevron_right),
-                      onTap: _exportBackup,
-                    ),
-                    _OptionRow(
-                      icon: Icons.download_for_offline_outlined,
-                      title: 'Importar backup',
-                      subtitle: 'Substitui os dados deste dispositivo',
-                      trailing: _importingBackup
-                          ? const _BusyIndicator()
-                          : const Icon(Icons.chevron_right),
-                      onTap: _importBackup,
-                    ),
-                  ],
+                      _OptionRow(
+                        icon: Icons.ios_share_outlined,
+                        title: 'Exportar backup',
+                        subtitle: 'Inventários, catálogo e definições',
+                        trailing: _exportingBackup
+                            ? const _BusyIndicator()
+                            : const Icon(Icons.chevron_right),
+                        onTap: _exportBackup,
+                      ),
+                      _OptionRow(
+                        icon: Icons.download_for_offline_outlined,
+                        title: 'Importar backup',
+                        subtitle: 'Substitui os dados deste dispositivo',
+                        trailing: _importingBackup
+                            ? const _BusyIndicator()
+                            : const Icon(Icons.chevron_right),
+                        onTap: _importBackup,
+                      ),
+                    ],
+                  ),
                 ),
                 SizedBox(height: context.s(24)),
                 const _SectionTitle('Ajuda'),
@@ -779,14 +794,11 @@ class _SettingsPageState extends State<SettingsPage> {
                         },
                       ),
                     ),
-                    TourTargetAnchor(
-                      targetId: AppTourTargetId.settingsTourAutoStartToggle,
-                      child: _ToggleRow(
-                        icon: Icons.auto_awesome_outlined,
-                        title: 'Mostrar tutorial automaticamente',
-                        value: settings.tourAutoStartEnabled,
-                        onChanged: controller.setTourAutoStartEnabled,
-                      ),
+                    _ToggleRow(
+                      icon: Icons.auto_awesome_outlined,
+                      title: 'Mostrar tutorial automaticamente',
+                      value: settings.tourAutoStartEnabled,
+                      onChanged: controller.setTourAutoStartEnabled,
                     ),
                   ],
                 ),
@@ -1264,11 +1276,13 @@ class _PageHeader extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.trailing,
+    this.action,
   });
 
   final String title;
   final String subtitle;
   final Widget trailing;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -1287,6 +1301,7 @@ class _PageHeader extends StatelessWidget {
             ],
           ),
         ),
+        ?action,
       ],
     );
   }

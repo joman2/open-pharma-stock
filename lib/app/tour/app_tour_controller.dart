@@ -64,6 +64,33 @@ class AppTourController extends ValueNotifier<AppTourState> {
     await _startTour(AppTourStartOrigin.manualReplay);
   }
 
+  /// Tutorial do ecrã atual (botão "?"). Não navega: mostra só o que está
+  /// neste ecrã e não mexe no estado do tutorial geral.
+  Future<void> startPageTour(AppTourTopic topic) async {
+    if (topic == AppTourTopic.general) {
+      await startManualTour();
+      return;
+    }
+    if (value.isActive) {
+      value = const AppTourState();
+    }
+    final steps = _finishLabel(
+      pageStepsFor(topic).where(_isStepAvailableNow).toList(),
+      'Terminar',
+    );
+    if (steps.isEmpty) {
+      return;
+    }
+    value = AppTourState(
+      isActive: true,
+      isBusy: true,
+      stepIndex: 0,
+      steps: steps,
+      origin: AppTourStartOrigin.pageHelp,
+    );
+    await _activateStep(0);
+  }
+
   void markPageVisible(AppTourPage page) {
     _visiblePage = page;
   }
@@ -91,7 +118,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
     if (!value.isActive) {
       return;
     }
-    await settingsController.markTourDismissed();
+    if (value.origin != AppTourStartOrigin.pageHelp) {
+      await settingsController.markTourDismissed();
+    }
     value = const AppTourState();
   }
 
@@ -99,7 +128,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
     if (!value.isActive) {
       return;
     }
-    await settingsController.markTourCompleted();
+    if (value.origin != AppTourStartOrigin.pageHelp) {
+      await settingsController.markTourCompleted();
+    }
     value = const AppTourState();
   }
 
@@ -126,300 +157,389 @@ class AppTourController extends ValueNotifier<AppTourState> {
     await _activateStep(0);
   }
 
+  /// Tutorial geral: criar inventário, ler embalagens, corrigir enganos e
+  /// exportar para o Sifarma. Na primeira visita (ou sem inventários) fica
+  /// no ecrã inicial; ao rever com inventários, mostra os ecrãs reais.
   @visibleForTesting
   Future<List<AppTourStep>> buildStepsForTesting(
     AppTourStartOrigin origin,
   ) async {
     final sessions = await repository.listSessions();
-    final firstSession = sessions.isEmpty ? null : sessions.first;
-    final hasSessions = firstSession != null;
-    final firstSessionItems = firstSession == null
-        ? const []
-        : await repository.listItems(firstSession.id);
-    final hasProductDetailSurface = firstSessionItems.isNotEmpty;
-
-    if (origin == AppTourStartOrigin.automatic) {
-      return _automaticSegment(hasSessions);
-    }
-
-    final steps = <AppTourStep>[..._sessionsSegment(hasSessions)];
-    if (hasSessions) {
-      steps.addAll(_inventorySegment());
-      steps.addAll(_exportSegment());
-    } else {
-      steps.add(
-        const AppTourStep(
-          id: 'sessions.await_session',
-          page: AppTourPage.sessions,
-          title: 'Próximo passo',
-          description:
-              'Crie a primeiro inventário para começar a contagem. Depois pode relançar este tutorial para ver o scanner e a exportação.',
-          allowBack: true,
-        ),
-      );
-    }
-    steps.addAll(
-      _settingsSegment(includeProductDetail: hasProductDetailSurface),
+    final live =
+        origin == AppTourStartOrigin.manualReplay && sessions.isNotEmpty;
+    final steps = <AppTourStep>[
+      const AppTourStep(
+        id: 'sessions.new_session',
+        page: AppTourPage.sessions,
+        title: 'Novo inventário',
+        description:
+            'Crie um inventário para cada sítio que vai contar, como Armazém ou Balcão.',
+        targetId: AppTourTargetId.sessionsNewSessionFab,
+        allowBack: false,
+      ),
+      AppTourStep(
+        id: 'general.open_reader',
+        page: live ? AppTourPage.inventory : AppTourPage.sessions,
+        title: 'Abrir o leitor',
+        description:
+            'Dentro do inventário, toque em Abrir leitor para começar a contar.',
+        targetId: live ? AppTourTargetId.inventoryScannerFab : null,
+        enterActionId: live ? AppTourActionId.closeScanner : null,
+      ),
+      AppTourStep(
+        id: 'general.point',
+        page: live ? AppTourPage.inventory : AppTourPage.sessions,
+        title: 'Apontar às caixas',
+        description:
+            'Aponte a câmara ao código de cada embalagem e a contagem sobe sozinha.',
+        targetId: live ? AppTourTargetId.inventoryScannerCamera : null,
+        enterActionId: live ? AppTourActionId.openScanner : null,
+      ),
+      AppTourStep(
+        id: 'general.mistake',
+        page: live ? AppTourPage.inventory : AppTourPage.sessions,
+        title: 'Enganou-se?',
+        description:
+            'Toque em Anular na última leitura, ou em Foi engano quando a app perguntar.',
+        targetId: live ? AppTourTargetId.inventoryScannerLastRead : null,
+        enterActionId: live ? AppTourActionId.openScanner : null,
+      ),
+      AppTourStep(
+        id: 'general.export',
+        page: live ? AppTourPage.export : AppTourPage.sessions,
+        title: 'Enviar ao Sifarma',
+        description:
+            'No fim, em Exportar, escolha Sifarma (TXT) e toque em Guardar.',
+        targetId: live ? AppTourTargetId.exportFormatSection : null,
+        enterActionId: live ? AppTourActionId.openExport : null,
+      ),
+      const AppTourStep(
+        id: 'general.help',
+        page: AppTourPage.sessions,
+        title: 'Mais ajuda',
+        description:
+            'Toque em ? em qualquer ecrã para ver o que lá pode fazer.',
+        targetId: AppTourTargetId.sessionsHelpButton,
+      ),
+    ];
+    return _finishLabel(
+      steps,
+      origin == AppTourStartOrigin.automatic ? 'Começar' : 'Terminar',
     );
-    return steps;
   }
 
-  List<AppTourStep> _automaticSegment(bool hasSessions) {
+  /// Passos do tutorial de cada ecrã (antes de retirar os opcionais que não
+  /// estão visíveis).
+  @visibleForTesting
+  List<AppTourStep> pageStepsFor(AppTourTopic topic) {
+    switch (topic) {
+      case AppTourTopic.general:
+        return const [];
+      case AppTourTopic.sessions:
+        return _sessionsSteps;
+      case AppTourTopic.inventory:
+        return _inventorySteps;
+      case AppTourTopic.reader:
+        return _readerSteps;
+      case AppTourTopic.export:
+        return _exportSteps;
+      case AppTourTopic.settings:
+        return _settingsSteps;
+      case AppTourTopic.productDetail:
+        return _productDetailSteps;
+    }
+  }
+
+  static const _sessionsSteps = [
+    AppTourStep(
+      id: 'sessions.help.new',
+      page: AppTourPage.sessions,
+      title: 'Novo inventário',
+      description:
+          'Use um inventário por local ou por dia de contagem; os anteriores ficam guardados.',
+      targetId: AppTourTargetId.sessionsNewSessionFab,
+      allowBack: false,
+    ),
+    AppTourStep(
+      id: 'sessions.help.list',
+      page: AppTourPage.sessions,
+      title: 'Os seus inventários',
+      description: 'Toque num inventário para continuar a contar onde ficou.',
+      targetId: AppTourTargetId.sessionsSessionList,
+    ),
+    AppTourStep(
+      id: 'sessions.help.settings',
+      page: AppTourPage.sessions,
+      title: 'Definições',
+      description:
+          'Ajuste o leitor, a exportação e as validades, ou reveja o tutorial geral.',
+      targetId: AppTourTargetId.sessionsSettingsButton,
+    ),
+  ];
+
+  static const _inventorySteps = [
+    AppTourStep(
+      id: 'inventory.summary',
+      page: AppTourPage.inventory,
+      title: 'Resumo',
+      description:
+          'Mostra quantos produtos e embalagens já contou e qual foi a última leitura.',
+      targetId: AppTourTargetId.inventorySummaryStrip,
+      allowBack: false,
+    ),
+    AppTourStep(
+      id: 'inventory.filters',
+      page: AppTourPage.inventory,
+      title: 'Filtros',
+      description:
+          'Veja só o que está perto da validade ou o que ficou sem catálogo.',
+      targetId: AppTourTargetId.inventoryFilterChips,
+    ),
+    AppTourStep(
+      id: 'inventory.tabs',
+      page: AppTourPage.inventory,
+      title: 'Produtos ou leituras',
+      description:
+          'Em Leituras vê cada embalagem lida, pela ordem em que entrou.',
+      targetId: AppTourTargetId.inventoryModeTabs,
+    ),
+    AppTourStep(
+      id: 'inventory.products',
+      page: AppTourPage.inventory,
+      title: 'Produtos',
+      description:
+          'Toque num produto para ver as leituras, o lote e a validade.',
+      targetId: AppTourTargetId.inventoryProductsList,
+      enterActionId: AppTourActionId.showProductsTab,
+    ),
+    AppTourStep(
+      id: 'inventory.search',
+      page: AppTourPage.inventory,
+      title: 'Pesquisar',
+      description: 'Encontre um produto pelo nome ou pelo código.',
+      targetId: AppTourTargetId.inventorySearchButton,
+    ),
+    AppTourStep(
+      id: 'inventory.export',
+      page: AppTourPage.inventory,
+      title: 'Exportar',
+      description: 'Quando acabar, crie aqui o ficheiro para o Sifarma.',
+      targetId: AppTourTargetId.inventoryExportButton,
+    ),
+    AppTourStep(
+      id: 'inventory.reader',
+      page: AppTourPage.inventory,
+      title: 'Abrir leitor',
+      description: 'Toque aqui para começar a ler embalagens.',
+      targetId: AppTourTargetId.inventoryScannerFab,
+    ),
+  ];
+
+  static const _readerSteps = [
+    AppTourStep(
+      id: 'reader.camera',
+      page: AppTourPage.inventory,
+      title: 'Apontar',
+      description:
+          'Aponte ao código da embalagem; a moldura mostra se contou ou se já estava contada.',
+      targetId: AppTourTargetId.inventoryScannerCamera,
+      enterActionId: AppTourActionId.openScanner,
+      allowBack: false,
+    ),
+    AppTourStep(
+      id: 'reader.torch',
+      page: AppTourPage.inventory,
+      title: 'Lanterna',
+      description: 'Com pouca luz, acenda a lanterna aqui.',
+      targetId: AppTourTargetId.inventoryScannerTorchButton,
+      enterActionId: AppTourActionId.openScanner,
+    ),
+    AppTourStep(
+      id: 'reader.last_read',
+      page: AppTourPage.inventory,
+      title: 'Última leitura',
+      description:
+          'Confirme o que entrou e toque em Anular se tiver sido engano.',
+      targetId: AppTourTargetId.inventoryScannerLastRead,
+      enterActionId: AppTourActionId.openScanner,
+    ),
+    AppTourStep(
+      id: 'reader.repeat',
+      page: AppTourPage.inventory,
+      title: 'Mesmo código',
+      description:
+          'Se ler outra vez o mesmo código de barras, escolha Juntar para somar ou Foi engano.',
+      enterActionId: AppTourActionId.openScanner,
+    ),
+    AppTourStep(
+      id: 'reader.counted',
+      page: AppTourPage.inventory,
+      title: 'Contados',
+      description: 'Aqui fica cada produto contado, com o total de embalagens.',
+      targetId: AppTourTargetId.inventoryProductsList,
+      enterActionId: AppTourActionId.openScanner,
+    ),
+    AppTourStep(
+      id: 'reader.close',
+      page: AppTourPage.inventory,
+      title: 'Fechar',
+      description: 'Feche o leitor para voltar à lista do inventário.',
+      targetId: AppTourTargetId.inventoryScannerFab,
+      enterActionId: AppTourActionId.openScanner,
+    ),
+  ];
+
+  static const _exportSteps = [
+    AppTourStep(
+      id: 'export.destination',
+      page: AppTourPage.export,
+      title: 'Destino',
+      description: 'Escolha o formato; para o Sifarma use Sifarma (TXT).',
+      targetId: AppTourTargetId.exportFormatSection,
+      allowBack: false,
+    ),
+    AppTourStep(
+      id: 'export.options',
+      page: AppTourPage.export,
+      title: 'Opções',
+      description:
+          'Acerte aqui os dígitos que o Sifarma espera, ou edite o seu modelo.',
+      targetId: AppTourTargetId.exportModeSection,
+      optional: true,
+    ),
+    AppTourStep(
+      id: 'export.preview',
+      page: AppTourPage.export,
+      title: 'Pré-visualizar',
+      description: 'Abra para ver o ficheiro antes de o guardar.',
+      targetId: AppTourTargetId.exportPreviewSection,
+    ),
+    AppTourStep(
+      id: 'export.save',
+      page: AppTourPage.export,
+      title: 'Guardar',
+      description:
+          'Guarde o ficheiro, ou toque em Copiar para o colar noutro programa.',
+      targetId: AppTourTargetId.exportSaveButton,
+    ),
+  ];
+
+  static const _settingsSteps = [
+    AppTourStep(
+      id: 'settings.reader',
+      page: AppTourPage.settings,
+      title: 'Leitor',
+      description:
+          'Escolha quando perguntar quantidades e ligue som, vibração ou lanterna.',
+      targetId: AppTourTargetId.settingsReaderSection,
+      allowBack: false,
+    ),
+    AppTourStep(
+      id: 'settings.export',
+      page: AppTourPage.settings,
+      title: 'Exportação',
+      description: 'Defina o formato preferido e os dígitos do Sifarma.',
+      targetId: AppTourTargetId.settingsExportSection,
+    ),
+    AppTourStep(
+      id: 'settings.profiles',
+      page: AppTourPage.settings,
+      title: 'Perfis de ficheiro',
+      description:
+          'Crie um perfil se outro programa precisar de um ficheiro diferente.',
+      targetId: AppTourTargetId.settingsProfilesSection,
+    ),
+    AppTourStep(
+      id: 'settings.expiry',
+      page: AppTourPage.settings,
+      title: 'Validades',
+      description:
+          'Escolha com quantos dias de antecedência um produto aparece a expirar.',
+      targetId: AppTourTargetId.settingsExpirySection,
+    ),
+    AppTourStep(
+      id: 'settings.data',
+      page: AppTourPage.settings,
+      title: 'Dados e cópias',
+      description: 'Importe o catálogo de produtos e faça cópias de segurança.',
+      targetId: AppTourTargetId.settingsDataSection,
+    ),
+    AppTourStep(
+      id: 'settings.replay',
+      page: AppTourPage.settings,
+      title: 'Tutorial',
+      description: 'Reveja aqui o tutorial geral sempre que quiser.',
+      targetId: AppTourTargetId.settingsTourReplayButton,
+    ),
+  ];
+
+  static const _productDetailSteps = [
+    AppTourStep(
+      id: 'product_detail.identify',
+      page: AppTourPage.productDetail,
+      title: 'Identificar',
+      description: 'Produto sem nome? Preencha os dados ou fotografe a caixa.',
+      targetId: AppTourTargetId.productDetailIdentifyActions,
+      allowBack: false,
+      optional: true,
+    ),
+    AppTourStep(
+      id: 'product_detail.metadata',
+      page: AppTourPage.productDetail,
+      title: 'Dados do produto',
+      description: 'Mostra o nome, a dosagem e de onde vieram estes dados.',
+      targetId: AppTourTargetId.productDetailMetadataCard,
+    ),
+    AppTourStep(
+      id: 'product_detail.links',
+      page: AppTourPage.productDetail,
+      title: 'Folheto e RCM',
+      description: 'Abra aqui o folheto informativo e o RCM oficiais.',
+      targetId: AppTourTargetId.productDetailExternalLinksRow,
+    ),
+    AppTourStep(
+      id: 'product_detail.reads',
+      page: AppTourPage.productDetail,
+      title: 'Leituras',
+      description: 'Cada embalagem lida aparece aqui, com lote e validade.',
+      targetId: AppTourTargetId.productDetailTimelineList,
+    ),
+    AppTourStep(
+      id: 'product_detail.delete',
+      page: AppTourPage.productDetail,
+      title: 'Apagar leitura',
+      description: 'Toque no caixote para retirar uma leitura errada.',
+      targetId: AppTourTargetId.productDetailDeleteAction,
+      optional: true,
+    ),
+  ];
+
+  List<AppTourStep> _finishLabel(List<AppTourStep> steps, String label) {
+    if (steps.isEmpty) {
+      return steps;
+    }
     return [
-      const AppTourStep(
-        id: 'sessions.new_session',
-        page: AppTourPage.sessions,
-        title: 'Comece uma contagem',
-        description:
-            'Cado inventário corresponde a um local ou momento de contagem.',
-        allowBack: false,
-      ),
-      AppTourStep(
-        id: 'sessions.fab',
-        page: AppTourPage.sessions,
-        title: 'Criar inventário',
-        description:
-            'Novo inventário cria uma contagem para um local ou momento.',
-        targetId: AppTourTargetId.sessionsNewSessionFab,
-        nextLabel: hasSessions ? 'Seguinte' : 'Começar',
-      ),
-      if (hasSessions)
-        const AppTourStep(
-          id: 'sessions.first_card',
-          page: AppTourPage.sessions,
-          title: 'Retomar inventário',
-          description:
-              'Toque num inventário para continuar a contagem onde ficou.',
-          targetId: AppTourTargetId.sessionsFirstSessionCard,
-          nextLabel: 'Começar',
-        ),
+      ...steps.take(steps.length - 1),
+      steps.last.copyWith(nextLabel: label),
     ];
   }
 
-  List<AppTourStep> _sessionsSegment(bool hasSessions) {
-    return [
-      const AppTourStep(
-        id: 'sessions.new_session',
-        page: AppTourPage.sessions,
-        title: 'Inventários',
-        description:
-            'A app organiza o trabalho por inventários. Cado inventário representa um local ou momento de contagem.',
-        allowBack: false,
-      ),
-      const AppTourStep(
-        id: 'sessions.settings',
-        page: AppTourPage.sessions,
-        title: 'Definições rápidas',
-        description:
-            'Aqui entra nas definições globais da app, incluindo preferências do leitor e a forma de relançar este tutorial.',
-        targetId: AppTourTargetId.sessionsSettingsButton,
-      ),
-      const AppTourStep(
-        id: 'sessions.fab',
-        page: AppTourPage.sessions,
-        title: 'Criar novo inventário',
-        description:
-            'Use este botão para começar uma nova contagem sem perder o histórico dos inventários anteriores.',
-        targetId: AppTourTargetId.sessionsNewSessionFab,
-      ),
-      if (hasSessions)
-        const AppTourStep(
-          id: 'sessions.first_card',
-          page: AppTourPage.sessions,
-          title: 'Retomar trabalho',
-          description:
-              'Se já existir um inventário, pode tocar no cartão para retomar a contagem onde ficou.',
-          targetId: AppTourTargetId.sessionsFirstSessionCard,
-        ),
-    ];
-  }
-
-  List<AppTourStep> _inventorySegment() {
-    return const [
-      AppTourStep(
-        id: 'inventory.search',
-        page: AppTourPage.inventory,
-        title: 'Pesquisar rápido',
-        description:
-            'A pesquisa abre aqui e permite filtrar produtos ou leituras sem sair do inventário atual.',
-        targetId: AppTourTargetId.inventorySearchField,
-        enterActionId: AppTourActionId.openSearch,
-      ),
-      AppTourStep(
-        id: 'inventory.export',
-        page: AppTourPage.inventory,
-        title: 'Exportar dados',
-        description:
-            'A exportação fica sempre acessível na barra superior para guardar o inventário a qualquer momento.',
-        targetId: AppTourTargetId.inventoryExportButton,
-      ),
-      AppTourStep(
-        id: 'inventory.summary',
-        page: AppTourPage.inventory,
-        title: 'Resumo imediato',
-        description:
-            'Este resumo mostra quantos itens tem, quantas leituras já foram registadas e qual foi a leitura mais recente.',
-        targetId: AppTourTargetId.inventorySummaryStrip,
-      ),
-      AppTourStep(
-        id: 'inventory.filters',
-        page: AppTourPage.inventory,
-        title: 'Filtros rápidos',
-        description:
-            'Use os filtros para se concentrar em produtos a expirar, por resolver, ou ver tudo de uma vez.',
-        targetId: AppTourTargetId.inventoryFilterChips,
-      ),
-      AppTourStep(
-        id: 'inventory.tabs',
-        page: AppTourPage.inventory,
-        title: 'Produtos ou leituras',
-        description:
-            'Pode alternar entre a vista agregada de produtos e o histórico de leituras individuais.',
-        targetId: AppTourTargetId.inventoryModeTabs,
-      ),
-      AppTourStep(
-        id: 'inventory.products',
-        page: AppTourPage.inventory,
-        title: 'Lista de produtos',
-        description:
-            'A lista principal adapta-se ao estado do inventário. Mesmo vazia, continua a ser o ponto de referência do que já foi contado.',
-        targetId: AppTourTargetId.inventoryProductsList,
-        enterActionId: AppTourActionId.showProductsTab,
-      ),
-      AppTourStep(
-        id: 'inventory.scanner_fab',
-        page: AppTourPage.inventory,
-        title: 'Abrir o scanner',
-        description:
-            'Este botão abre o scanner. É aqui que começa o registo das embalagens.',
-        targetId: AppTourTargetId.inventoryScannerFab,
-      ),
-      AppTourStep(
-        id: 'inventory.scanner_modes',
-        page: AppTourPage.inventory,
-        title: 'Leitura automática',
-        description:
-            'O leitor reconhece barras e Data Matrix. Arraste a lista para ajustar o espaço da câmara.',
-        targetId: AppTourTargetId.inventoryScannerFab,
-        enterActionId: AppTourActionId.openScanner,
-      ),
-      AppTourStep(
-        id: 'inventory.scanner_pause',
-        page: AppTourPage.inventory,
-        title: 'Repetições e lanterna',
-        description:
-            'Use Flash quando disponível. Ao repetir um código de barras, confirme o total de embalagens.',
-        targetId: AppTourTargetId.inventoryScannerTorchButton,
-        enterActionId: AppTourActionId.openScanner,
-      ),
-      AppTourStep(
-        id: 'inventory.reads',
-        page: AppTourPage.inventory,
-        title: 'Histórico de leituras',
-        description:
-            'Quando alterna para Leituras, vê o histórico detalhado do que entrou no inventário.',
-        targetId: AppTourTargetId.inventoryReadsList,
-        enterActionId: AppTourActionId.showReadsTab,
-      ),
-    ];
-  }
-
-  List<AppTourStep> _exportSegment() {
-    return const [
-      AppTourStep(
-        id: 'export.format',
-        page: AppTourPage.export,
-        title: 'Formato de saída',
-        description:
-            'Escolha rapidamente CSV, JSON ou TXT. O tour abre esta página a partir do inventário para mostrar o fluxo real.',
-        targetId: AppTourTargetId.exportFormatSection,
-        enterActionId: AppTourActionId.openExport,
-      ),
-      AppTourStep(
-        id: 'export.mode',
-        page: AppTourPage.export,
-        title: 'Modo padrão ou personalizado',
-        description:
-            'Pode usar o formato padrão ou um template TXT personalizado com variáveis reais do inventário.',
-        targetId: AppTourTargetId.exportModeSection,
-      ),
-      AppTourStep(
-        id: 'export.preview',
-        page: AppTourPage.export,
-        title: 'Pré-visualização real',
-        description:
-            'A pré-visualização mostra imediatamente o resultado antes de guardar ou copiar o texto.',
-        targetId: AppTourTargetId.exportPreviewSection,
-      ),
-      AppTourStep(
-        id: 'export.save',
-        page: AppTourPage.export,
-        title: 'Guardar o ficheiro',
-        description:
-            'Quando estiver satisfeito com o formato, use este botão para exportar o inventário.',
-        targetId: AppTourTargetId.exportSaveButton,
-      ),
-    ];
-  }
-
-  List<AppTourStep> _settingsSegment({required bool includeProductDetail}) {
-    return [
-      AppTourStep(
-        id: 'settings.catalog_import',
-        page: AppTourPage.settings,
-        title: 'Importar catálogo CSV',
-        description:
-            'Aqui pode importar manualmente um catálogo CSV local. Quando existir correspondência no CSV, ela prevalece sempre sobre qualquer fallback remoto.',
-        targetId: AppTourTargetId.settingsCatalogImportButton,
-      ),
-      AppTourStep(
-        id: 'settings.catalog_state',
-        page: AppTourPage.settings,
-        title: 'Estado do catálogo',
-        description:
-            'Este cartão mostra a última importação CSV e quantas entradas ficaram persistidas localmente na app.',
-        targetId: AppTourTargetId.settingsCatalogStateCard,
-      ),
-      AppTourStep(
-        id: 'settings.replay',
-        page: AppTourPage.settings,
-        title: 'Ver o tutorial novamente',
-        description:
-            'Nas definições pode relançar o tutorial sempre que precisar, sem mexer nos dados de inventário.',
-        targetId: AppTourTargetId.settingsTourReplayButton,
-      ),
-      AppTourStep(
-        id: 'settings.autostart',
-        page: AppTourPage.settings,
-        title: 'Arranque automático',
-        description:
-            'Aqui controla se novas versões do tutorial devem arrancar automaticamente ao abrir a app.',
-        targetId: AppTourTargetId.settingsTourAutoStartToggle,
-      ),
-      if (includeProductDetail)
-        const AppTourStep(
-          id: 'product_detail.metadata',
-          page: AppTourPage.productDetail,
-          title: 'Metadados do medicamento',
-          description:
-              'Identifique a embalagem com uma fotografia ou preencha os dados. Reveja o texto antes de guardar; fica disponível neste dispositivo.',
-          targetId: AppTourTargetId.productDetailMetadataCard,
-        ),
-      AppTourStep(
-        id: includeProductDetail ? 'product_detail.links' : 'settings.finish',
-        page: includeProductDetail
-            ? AppTourPage.productDetail
-            : AppTourPage.settings,
-        title: includeProductDetail ? 'Links oficiais' : 'Tutorial atualizado',
-        description: includeProductDetail
-            ? 'Os links oficiais mantêm a estrutura estável mesmo sem catálogo ou sem rede. Quando existirem URLs oficiais, pode abri-las a partir daqui.'
-            : 'Mesmo sem catálogo importado, a app continua local-first e o tutorial pode ser relançado quando precisar.',
-        targetId: includeProductDetail
-            ? AppTourTargetId.productDetailExternalLinksRow
-            : AppTourTargetId.settingsTourReplayButton,
-        nextLabel: 'Terminar',
-      ),
-    ];
+  /// Os passos opcionais só ficam se o alvo já estiver no ecrã e tiver
+  /// tamanho (por exemplo, as opções do Sifarma só existem com Sifarma).
+  bool _isStepAvailableNow(AppTourStep step) {
+    final targetId = step.targetId;
+    if (!step.optional || targetId == null) {
+      return true;
+    }
+    final context = targets.contextOf(targetId);
+    if (context == null || !context.mounted) {
+      return false;
+    }
+    final box = context.findRenderObject();
+    return box is RenderBox &&
+        box.hasSize &&
+        box.size.width > 0 &&
+        box.size.height > 0;
   }
 
   Future<void> _activateStep(int index) async {
@@ -433,7 +553,10 @@ class AppTourController extends ValueNotifier<AppTourState> {
 
     FocusManager.instance.primaryFocus?.unfocus();
     await _waitForFrames(1);
-    await _navigateForStep(step);
+    // O tutorial de um ecrã não sai dele.
+    if (value.origin != AppTourStartOrigin.pageHelp) {
+      await _navigateForStep(step);
+    }
     if (step.enterActionId != null) {
       final action = _actions[step.enterActionId!];
       if (action != null) {
@@ -543,6 +666,10 @@ class AppTourController extends ValueNotifier<AppTourState> {
   }
 
   Future<void> _openProductDetailIfPossible() async {
+    if (_visiblePage == AppTourPage.productDetail) {
+      await _waitForFrames();
+      return;
+    }
     await _openInventoryIfPossible();
     final navigator = navigatorKey.currentState;
     if (navigator == null) {

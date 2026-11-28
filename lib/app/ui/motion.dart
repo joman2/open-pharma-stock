@@ -173,3 +173,104 @@ class SlideFadeSwitcher extends StatelessWidget {
     );
   }
 }
+
+/// Texto numa só linha: se não couber, desliza devagar para os lados em
+/// vez de passar para uma segunda linha (nomes de inventário, produtos).
+class MarqueeText extends StatefulWidget {
+  const MarqueeText(this.text, {super.key, this.style});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  State<MarqueeText> createState() => _MarqueeTextState();
+}
+
+class _MarqueeTextState extends State<MarqueeText>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(vsync: this);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.merge(widget.style);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: style),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final overflow = painter.width - constraints.maxWidth;
+        final text = Text(
+          widget.text,
+          style: style,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.visible,
+        );
+        if (overflow <= 0 || _reduceMotion(context)) {
+          if (_controller.isAnimating) _controller.stop();
+          return Text(
+            widget.text,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        }
+        // ~30 px/s, com pausa nas pontas.
+        final travel = Duration(milliseconds: (overflow / 30 * 1000).round());
+        final total = travel * 2 + const Duration(milliseconds: 2400);
+        if (_controller.duration != total) {
+          _controller
+            ..duration = total
+            ..repeat();
+        }
+        final pause = 1200 / total.inMilliseconds;
+        final move = travel.inMilliseconds / total.inMilliseconds;
+        return SizedBox(
+          width: constraints.maxWidth,
+          height: painter.height,
+          child: ClipRect(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                final t = _controller.value;
+                double shift;
+                if (t < pause) {
+                  shift = 0;
+                } else if (t < pause + move) {
+                  shift = Curves.easeInOut.transform((t - pause) / move);
+                } else if (t < pause * 2 + move) {
+                  shift = 1;
+                } else {
+                  shift =
+                      1 -
+                      Curves.easeInOut.transform(
+                        ((t - pause * 2 - move) / move).clamp(0.0, 1.0),
+                      );
+                }
+                return Transform.translate(
+                  offset: Offset(-overflow * shift, 0),
+                  child: child,
+                );
+              },
+              child: OverflowBox(
+                alignment: Alignment.centerLeft,
+                minWidth: 0,
+                maxWidth: double.infinity,
+                child: text,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
