@@ -230,7 +230,7 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
       sifarmaProfile: FileProfile.decode(
         preferences.getString(_sifarmaProfileKey),
         FileProfile.sifarma,
-      ),
+      ).copyWith(separator: ''),
       fileProfiles: FileProfile.decodeList(
         preferences.getString(_fileProfilesKey),
       ),
@@ -327,6 +327,7 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
 
   /// Dígitos do código/quantidade do formato Sifarma (persistentes).
   Future<void> setSifarmaProfile(FileProfile profile) async {
+    profile = profile.copyWith(separator: '');
     value = value.copyWith(sifarmaProfile: profile);
     await _preferences.setString(
       _sifarmaProfileKey,

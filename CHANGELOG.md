@@ -8,7 +8,7 @@
   offline service worker (`tool/package_web.cjs`) and Vercel headers.
 - Added the "Terminal portátil · Sifarma (TXT)" export: one line per product,
   code and quantity zero-padded to configurable digits (default 13 + 3),
-  comma-separated, CRLF.
+  no separator (Sifarma reads fixed positions), CRLF.
 - Added saved export profiles (field order, digits, separator, extension) for
   other fixed-width files.
 - Custom template export now writes one entry per product (it only wrote the

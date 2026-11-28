@@ -9,12 +9,12 @@ import 'support/test_medication_catalog.dart';
 void main() {
   const sifarma = FileProfile.sifarma;
 
-  test('Sifarma: code 13, comma, quantity 3 per line, CRLF', () {
+  test('Sifarma: code 13 + quantity 3, no separator, CRLF', () {
     final out = InventoryExporter.formatFixedWidth([
       (code: '05601234567890', quantity: 2), // EAN-13 stored as GTIN-14
       (code: '1234567', quantity: 12), // CNP
     ], sifarma);
-    expect(out, '0000001234567,012\r\n5601234567890,002\r\n');
+    expect(out, '0000001234567012\r\n5601234567890002\r\n');
   });
 
   test('profile digits, order and separator are applied', () {
@@ -37,7 +37,7 @@ void main() {
       (code: '5601234567890', quantity: 600),
       (code: '05601234567890', quantity: 500),
     ], sifarma);
-    expect(out, '5601234567890,999\r\n5601234567890,101\r\n');
+    expect(out, '5601234567890999\r\n5601234567890101\r\n');
   });
 
   test('skips codes the target program cannot read', () {
