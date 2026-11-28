@@ -45,3 +45,19 @@ test('noisy corners become a stable upright rectangle', () => {
   const flipped = rectFromQuad([[100,30],[0,30],[0,0],[100,0]]);
   assert.ok(Math.abs(flipped.angle) < 0.01);
 });
+
+test('picks the main back camera on multi-camera phones', () => {
+  const {pickMainBackCamera} = require('../web/scanner_bridge.js');
+  const cams = [
+    {deviceId: 'f', label: 'camera2 1, facing front'},
+    {deviceId: 'uw', label: 'camera2 2, facing back'},
+    {deviceId: 'main', label: 'camera2 0, facing back'},
+    {deviceId: 'tele', label: 'camera2 3, facing back'},
+  ];
+  assert.equal(pickMainBackCamera(cams).deviceId, 'main');
+  assert.equal(pickMainBackCamera([{deviceId: 'x', label: 'Back Camera'}]), null);
+  assert.equal(pickMainBackCamera([
+    {deviceId: 'w', label: 'Back Ultra Wide Camera'},
+    {deviceId: 'b', label: 'Back Camera'},
+  ]).deviceId, 'b');
+});

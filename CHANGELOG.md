@@ -37,7 +37,13 @@
 - Code frames are drawn by the browser on a canvas over the video (60 fps,
   no Flutter repaint over the camera); a small corner readout shows the
   reader in use, reads per second and decode time.
-- Torch works in the browser when the phone allows it.
+- Torch works in the browser when the phone allows it; availability is
+  re-checked after the video starts (Samsung reports it late).
+- On phones with several back cameras the main one is chosen (not the
+  ultra-wide, which can't focus close); continuous autofocus, or a refocus
+  every 2 s when only single-shot focus exists.
+- If the native reader stays silent while ZXing finds codes, the scanner
+  switches to ZXing automatically.
 - Barcodes count only after 3 matching reads, and a different barcode read
   on top of one already tracked is ignored (no phantom products).
 - Product lists build only the visible cards.

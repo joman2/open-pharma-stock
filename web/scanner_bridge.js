@@ -59,6 +59,19 @@
     return cx >= region.x && cx <= region.x + region.w && cy >= region.y && cy <= region.y + region.h;
   };
 
+  // Telemóveis com várias câmaras atrás (Samsung, etc.): a "environment"
+  // pode ser a grande-angular, que não foca de perto. Escolhe a principal:
+  // nas etiquetas "camera2 N, facing back" é a de número mais baixo; evita
+  // grande-angular/tele/macro quando há alternativa.
+  const pickMainBackCamera = devices => {
+    const back = devices.filter(d => /back|rear|traseir|environment/i.test(d.label || ''));
+    if (back.length < 2) return null;
+    const plain = back.filter(d => !/ultra|wide|tele|depth|macro|grande|angular/i.test(d.label));
+    const pool = plain.length ? plain : back;
+    const number = d => { const m = /camera2?\s*(\d+)/i.exec(d.label); return m ? Number(m[1]) : 999; };
+    return [...pool].sort((a, b) => number(a) - number(b))[0];
+  };
+
   const createNativeDetector = async wanted => {
     if (!('BarcodeDetector' in global)) return null;
     try {
@@ -90,6 +103,7 @@
     if (!s) return;
     s.active = false;
     clearTimeout(s.timer);
+    clearInterval(s.focusTimer);
     s.worker?.terminate();
     s.reject?.(new Error('Camera stopped.'));
     s.reject = null;
@@ -108,10 +122,21 @@
     states.set(video, s);
     const current = () => s.active && states.get(video) === s;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}},
-      });
+      const quality = {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}};
+      let stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, ...quality}});
+      if (!current()) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera start cancelled.'); }
+      try {
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        const main = pickMainBackCamera(devices);
+        const currentId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+        if (main?.deviceId && main.deviceId !== currentId) {
+          const better = await navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: {exact: main.deviceId}, ...quality}});
+          stream.getTracks().forEach(t => t.stop());
+          stream = better;
+        }
+      } catch (error) {
+        console.warn('Could not switch to the main back camera:', error.message);
+      }
       if (!current()) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera start cancelled.'); }
       s.stream = stream;
       // Tentar focagem contínua (ajuda nos Data Matrix pequenos).
@@ -120,7 +145,19 @@
         s.track = track;
         const caps = track.getCapabilities?.() || {};
         s.torch = !!caps.torch;
-        if ((caps.focusMode || []).includes('continuous')) await track.applyConstraints({advanced: [{focusMode: 'continuous'}]});
+        const modes = caps.focusMode || [];
+        if (modes.includes('continuous')) {
+          await track.applyConstraints({advanced: [{focusMode: 'continuous'}]});
+          s.focus = 'foco contínuo';
+        } else if (modes.includes('single-shot')) {
+          // Sem foco contínuo: volta a focar a cada 2 s.
+          const refocus = () => track.applyConstraints({advanced: [{focusMode: 'single-shot'}]}).catch(() => {});
+          refocus();
+          s.focusTimer = setInterval(refocus, 2000);
+          s.focus = 'foco periódico';
+        } else {
+          s.focus = modes.length ? 'foco fixo' : '';
+        }
       } catch (_) {}
       const metadata = new Promise((resolve, reject) => {
         const finish = error => { clearTimeout(timeout); video.onloadedmetadata = null; s.cancelMetadata = null; error ? reject(error) : resolve(); };
@@ -134,6 +171,12 @@
       if (!current()) throw new Error('Camera start cancelled.');
       s.resume = () => resumeIfPaused(video, current);
       video.addEventListener('pause', s.resume);
+      // Alguns telemóveis (Samsung) só dizem que têm luz depois do vídeo
+      // arrancar; o browser também pode suportar "torch" sem o anunciar.
+      try {
+        const caps = s.track?.getCapabilities?.() || {};
+        s.torch = !!caps.torch || !!navigator.mediaDevices.getSupportedConstraints?.().torch;
+      } catch (_) {}
 
       s.detector = await createNativeDetector(wanted);
       const canvas = document.createElement('canvas');
@@ -180,6 +223,22 @@
               try {
                 const found = await s.detector.detect(video);
                 codes = found.map(c => normalizeNative(c, w, h)).filter(Boolean).filter(c => insideRegion(c, region));
+                // Nalguns telemóveis o leitor nativo existe mas nunca encontra
+                // nada (sem erro). Quando está calado, o ZXing confirma de vez
+                // em quando; se for este a ler, passa a ser o leitor.
+                if (codes.length) {
+                  s.nativeSeenAt = startedAt;
+                  s.zxingWins = 0;
+                } else if (startedAt - (s.nativeSeenAt || 0) > 800 && (s.checks = (s.checks || 0) + 1) % 3 === 0) {
+                  const backup = await decodeZxing(w, h, region);
+                  if (backup.length) {
+                    codes = backup;
+                    if (++s.zxingWins >= 2) {
+                      console.warn('Native barcode detector finds nothing here; switching to ZXing.');
+                      s.detector = null;
+                    }
+                  }
+                }
               } catch (error) {
                 console.warn('Native barcode detector failed, using ZXing:', error.message);
                 s.detector = null;
@@ -188,8 +247,6 @@
             } else {
               codes = await decodeZxing(w, h, region);
             }
-            // Também se envia (uma vez) a imagem vazia, para as molduras
-            // saberem que os códigos saíram de vista.
             // Todas as imagens são enviadas (vazias também), para a app tirar
             // as molduras logo que os códigos saem de vista.
             if (current()) {
@@ -200,7 +257,7 @@
             s.decodeMs = s.decodeMs * 0.8 + (now - startedAt) * 0.2;
             s.frames.push(now);
             while (s.frames.length && now - s.frames[0] > 1000) s.frames.shift();
-            overlay.stats = `${s.detector ? 'nativo' : 'zxing'} · ${s.frames.length}/s · ${Math.round(s.decodeMs)} ms`;
+            overlay.stats = [s.detector ? 'nativo' : 'zxing', `${s.frames.length}/s`, `${Math.round(s.decodeMs)} ms`, s.focus].filter(Boolean).join(' · ');
             overlay.latencyMs = s.decodeMs + 16;
           }
         } catch (error) {
@@ -225,10 +282,15 @@
   // Lanterna: devolve o estado final (true/false) ou null se não houver.
   global.opsScannerSetTorch = async (video, on) => {
     const s = states.get(video);
-    if (!s?.track || !s.torch) return null;
+    if (!s?.track) return null;
     try {
-      await s.track.applyConstraints({advanced: [{torch: !!on}]});
-      return !!on;
+      try {
+        await s.track.applyConstraints({advanced: [{torch: !!on}]});
+      } catch (_) {
+        await s.track.applyConstraints({torch: !!on});
+      }
+      const settings = s.track.getSettings?.() || {};
+      return 'torch' in settings ? !!settings.torch : !!on;
     } catch (error) {
       console.warn('Torch could not change:', error.message);
       return null;
@@ -411,5 +473,5 @@
     else setTimeout(startOverlayLoop, 250);
   }
 
-  if (typeof module !== 'undefined') module.exports = {roi, normalize, normalizeNative, visibleRegion, resumeIfPaused, rectFromQuad};
+  if (typeof module !== 'undefined') module.exports = {roi, normalize, normalizeNative, visibleRegion, resumeIfPaused, rectFromQuad, pickMainBackCamera};
 })(globalThis);
