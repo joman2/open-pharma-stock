@@ -75,4 +75,24 @@ void main() {
       expect(parsed.expiry, DateTime.utc(2027, 5, 31));
     });
   });
+
+  test('unknown fixed-length AIs do not swallow the serial number', () {
+    // 11 = data de produção (6 dígitos), não interessa à app.
+    const gs = '';
+    final parsed = Gs1Parser().parse(
+      '0105601234567892'
+      '11240101'
+      '21SERIAL9${gs}10LOT1${gs}17280630',
+    );
+    expect(parsed.gtin, '05601234567892');
+    expect(parsed.serialNumber, 'SERIAL9');
+    expect(parsed.lot, 'LOT1');
+    expect(parsed.expiry, DateTime.utc(2028, 6, 30));
+  });
+
+  test('a plain EAN is not read as GS1 fields', () {
+    final parsed = Gs1Parser().parse('5601012345678');
+    expect(parsed.gtin, isNull);
+    expect(parsed.extras, isEmpty);
+  });
 }

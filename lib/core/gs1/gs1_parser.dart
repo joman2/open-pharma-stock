@@ -43,7 +43,7 @@ class Gs1Parser {
 
       final ai = _matchAi(cleaned, index);
       if (ai == null) {
-        index += 1;
+        index = _skipUnknownAi(cleaned, index);
         continue;
       }
 
@@ -97,6 +97,48 @@ class Gs1Parser {
 
   String? extractSerialNumber(String raw) {
     return parse(raw).serialNumber;
+  }
+
+  /// Comprimento total (AI + dados) dos AIs GS1 de tamanho fixo, pelo
+  /// prefixo de 2 dígitos (tabela de comprimentos pré-definidos GS1).
+  static const Map<String, int> _predefinedLengths = {
+    '00': 20,
+    '01': 16,
+    '02': 16,
+    '03': 16,
+    '04': 18,
+    '11': 8,
+    '12': 8,
+    '13': 8,
+    '14': 8,
+    '15': 8,
+    '16': 8,
+    '17': 8,
+    '18': 8,
+    '19': 8,
+    '20': 4,
+    '31': 10,
+    '32': 10,
+    '33': 10,
+    '34': 10,
+    '35': 10,
+    '36': 10,
+    '41': 16,
+  };
+
+  /// AI que não interessa: salta-o inteiro. Os de tamanho fixo pelo seu
+  /// comprimento; os outros até ao próximo separador GS (ou ao fim). Antes
+  /// avançava-se 1 carácter, e os dados eram relidos como AIs falsos (ex.:
+  /// "11 240101" lido como AI 240), perdendo o número de série.
+  int _skipUnknownAi(String value, int start) {
+    if (start + 2 <= value.length) {
+      final fixed = _predefinedLengths[value.substring(start, start + 2)];
+      if (fixed != null) {
+        return start + fixed;
+      }
+    }
+    final separator = value.indexOf('', start);
+    return separator == -1 ? value.length : separator + 1;
   }
 
   String? _matchAi(String value, int start) {

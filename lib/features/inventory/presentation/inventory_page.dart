@@ -169,6 +169,16 @@ class _InventoryPageState extends State<InventoryPage>
         }
         return;
       case AppLifecycleState.inactive:
+        // No browser, "inactive" é só perder o foco (aviso de permissão,
+        // cortina de notificações): desligar e religar a câmara aí falha
+        // em muitos Android. Só pausa quando a página fica escondida.
+        if (kIsWeb) {
+          return;
+        }
+        if (_scannerOpen && !_isPaused && !_pausedByLifecycle) {
+          unawaited(_pauseScannerForLifecycle());
+        }
+        return;
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
@@ -1518,8 +1528,8 @@ class _InventoryPageState extends State<InventoryPage>
         : capture.size;
     final detections = <CodeDetection>[];
     for (final barcode in capture.barcodes) {
-      final raw = barcode.rawValue;
-      if (raw == null || raw.isEmpty || !barcode.inScanWindow) {
+      final raw = _canonicalRaw(barcode.rawValue);
+      if (raw == null || !barcode.inScanWindow) {
         continue;
       }
       final quad = barcode.corners.length >= 4 && texture != Size.zero
@@ -1543,6 +1553,18 @@ class _InventoryPageState extends State<InventoryPage>
         _linearSettleTimer ??= Timer(_linearSettleDelay, _flushPendingLinear);
       }
     }
+  }
+
+  /// Mesmo conteúdo, mesma forma, venha de que leitor vier: sem prefixo de
+  /// simbologia (]d2, ]C1, ...), sem separador GS inicial nem espaços.
+  static String? _canonicalRaw(String? raw) {
+    if (raw == null) return null;
+    var value = raw.trim();
+    if (value.length > 3 && value.startsWith(']')) value = value.substring(3);
+    while (value.startsWith('')) {
+      value = value.substring(1);
+    }
+    return value.isEmpty ? null : value;
   }
 
   List<Offset> _fallbackQuad(Size previewSize) {

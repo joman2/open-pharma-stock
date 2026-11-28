@@ -232,13 +232,15 @@ class ScanTracker extends ChangeNotifier {
     Iterable<TrackedCode> candidates,
     Offset center,
     double size, {
-    double reach = 1.6,
+    double reach = 1.2,
   }) {
     TrackedCode? best;
     var bestDistance = double.infinity;
     for (final candidate in candidates) {
       final distance = (candidate.center - center).distance;
-      final limit = math.max(90.0, math.max(size, candidate.size) * reach);
+      // Alcance proporcional ao tamanho do código: caixas iguais lado a
+      // lado não se confundem numa só.
+      final limit = math.max(24.0, math.max(size, candidate.size) * reach);
       if (distance <= limit && distance < bestDistance) {
         best = candidate;
         bestDistance = distance;

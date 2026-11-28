@@ -112,4 +112,20 @@ void main() {
     }
     expect(tracker.visibleWithRaw('560'), hasLength(1));
   });
+
+  test('identical barcodes close together stay two boxes', () {
+    final tracker = ScanTracker();
+    // Duas caixas iguais a 90 px; em cada imagem só uma é lida.
+    for (var i = 0; i < 6; i++) {
+      final x = i.isEven ? 100.0 : 190.0;
+      tracker.update([
+        CodeDetection(
+          raw: '560',
+          format: 'EAN_13',
+          quad: box(x, 100, w: 60, h: 24),
+        ),
+      ], at(i * 40));
+    }
+    expect(tracker.visibleWithRaw('560'), hasLength(2));
+  });
 }

@@ -13,7 +13,7 @@
   const nativeFormats = {dataMatrix: 'data_matrix', ean13: 'ean_13', ean8: 'ean_8', upcA: 'upc_a', upcE: 'upc_e', code128: 'code_128', code39: 'code_39', itf: 'itf', codabar: 'codabar'};
   const nativeToZxing = {data_matrix: 'DataMatrix', ean_13: 'EAN13', ean_8: 'EAN8', upc_a: 'UPCA', upc_e: 'UPCE', code_128: 'Code128', code_39: 'Code39', itf: 'ITF', codabar: 'Codabar'};
   const MIN_INTERVAL_MS = 40;
-  const ZXING_MAX_SIDE = 900;
+  const ZXING_MAX_SIDE = 1100;
 
   const roi = value => {
     if (!value) return {left: 0, top: 0, right: 1, bottom: 1};
@@ -118,47 +118,41 @@
     global.opsScannerStop(video);
     const options = JSON.parse(optionsJson);
     const wanted = options.formats || [];
-    const s = {active: true, stream: null, timer: 0, worker: null, reject: null, resume: null, lastCount: 0, detector: null, track: null, torch: false, frames: [], decodeMs: 0};
+    const s = {
+      active: true, stream: null, timer: 0, worker: null, reject: null, resume: null, lastCount: 0,
+      detector: null, track: null, torch: false, torchOn: false, constraints: {}, focus: '',
+      frames: [], decodeMs: 0, zxingWins: 0, checks: 0, nativeSeenAt: 0, dmSeenAt: 0, configured: false,
+    };
     states.set(video, s);
     const current = () => s.active && states.get(video) === s;
+    const cancelled = stream => { stream?.getTracks().forEach(t => t.stop()); throw new Error('Camera start cancelled.'); };
     try {
       const quality = {width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}};
-      let stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, ...quality}});
-      if (!current()) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera start cancelled.'); }
+      const open = video => navigator.mediaDevices.getUserMedia({audio: false, video: {...video, ...quality}});
+      let stream = await open({facingMode: {ideal: 'environment'}});
+      if (!current()) cancelled(stream);
+      // Trocar para a câmara traseira principal. Muitos Android (Samsung)
+      // não abrem duas câmaras ao mesmo tempo: fecha primeiro, abre depois,
+      // e se falhar volta à câmara "environment".
       try {
         const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
         const main = pickMainBackCamera(devices);
         const currentId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
         if (main?.deviceId && main.deviceId !== currentId) {
-          const better = await navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: {exact: main.deviceId}, ...quality}});
           stream.getTracks().forEach(t => t.stop());
-          stream = better;
+          try {
+            stream = await open({deviceId: {exact: main.deviceId}});
+          } catch (error) {
+            console.warn('Main back camera failed, using the default one:', error.message);
+            stream = await open({facingMode: {ideal: 'environment'}});
+          }
         }
       } catch (error) {
-        console.warn('Could not switch to the main back camera:', error.message);
+        console.warn('Could not choose the main back camera:', error.message);
       }
-      if (!current()) { stream.getTracks().forEach(t => t.stop()); throw new Error('Camera start cancelled.'); }
+      if (!current()) cancelled(stream);
       s.stream = stream;
-      // Tentar focagem contínua (ajuda nos Data Matrix pequenos).
-      try {
-        const track = stream.getVideoTracks()[0];
-        s.track = track;
-        const caps = track.getCapabilities?.() || {};
-        s.torch = !!caps.torch;
-        const modes = caps.focusMode || [];
-        if (modes.includes('continuous')) {
-          await track.applyConstraints({advanced: [{focusMode: 'continuous'}]});
-          s.focus = 'foco contínuo';
-        } else if (modes.includes('single-shot')) {
-          // Sem foco contínuo: volta a focar a cada 2 s.
-          const refocus = () => track.applyConstraints({advanced: [{focusMode: 'single-shot'}]}).catch(() => {});
-          refocus();
-          s.focusTimer = setInterval(refocus, 2000);
-          s.focus = 'foco periódico';
-        } else {
-          s.focus = modes.length ? 'foco fixo' : '';
-        }
-      } catch (_) {}
+      s.track = stream.getVideoTracks()[0] || null;
       const metadata = new Promise((resolve, reject) => {
         const finish = error => { clearTimeout(timeout); video.onloadedmetadata = null; s.cancelMetadata = null; error ? reject(error) : resolve(); };
         const timeout = setTimeout(() => finish(new Error('Camera metadata timed out.')), 8000);
@@ -171,43 +165,79 @@
       if (!current()) throw new Error('Camera start cancelled.');
       s.resume = () => resumeIfPaused(video, current);
       video.addEventListener('pause', s.resume);
-      // Alguns telemóveis (Samsung) só dizem que têm luz depois do vídeo
-      // arrancar; o browser também pode suportar "torch" sem o anunciar.
-      try {
-        const caps = s.track?.getCapabilities?.() || {};
-        s.torch = !!caps.torch || !!navigator.mediaDevices.getSupportedConstraints?.().torch;
-      } catch (_) {}
+      // Foco e lanterna: o Samsung só os anuncia com imagens a correr, por
+      // isso configura-se agora e outra vez depois da primeira leitura.
+      await configureTrack(s);
 
       s.detector = await createNativeDetector(wanted);
       const canvas = document.createElement('canvas');
       const context = canvas.getContext('2d', {willReadFrequently: true});
-      const ensureWorker = () => s.worker ??= new Worker('/scanner_decode_worker.js');
+      const dropWorker = () => { try { s.worker?.terminate(); } catch (_) {} s.worker = null; };
 
-      const decodeZxing = async (w, h, region) => {
+      const decodeZxing = async (w, h, region, onlyFormats) => {
         const scale = Math.min(1, ZXING_MAX_SIDE / Math.max(region.w, region.h));
         const dw = Math.max(1, Math.round(region.w * scale)), dh = Math.max(1, Math.round(region.h * scale));
         if (canvas.width !== dw) canvas.width = dw;
         if (canvas.height !== dh) canvas.height = dh;
         context.drawImage(video, region.x, region.y, region.w, region.h, 0, 0, dw, dh);
         const pixels = context.getImageData(0, 0, dw, dh);
-        const worker = ensureWorker();
+        const worker = s.worker ??= new Worker('/scanner_decode_worker.js');
+        const formats = (onlyFormats || wanted.map(n => zxingFormats[n])).filter(Boolean);
         const results = await new Promise((resolve, reject) => {
-          s.reject = reject;
-          worker.onmessage = e => { s.reject = null; e.data.error ? reject(new Error(e.data.error)) : resolve(e.data.results); };
-          worker.onerror = e => { s.reject = null; reject(new Error(e.message)); };
-          worker.postMessage({buffer: pixels.data.buffer, width: dw, height: dh, maxSymbols: 8, formats: wanted.map(n => zxingFormats[n]).filter(Boolean)}, [pixels.data.buffer]);
+          // Um worker que morreu não responde: ao fim de 3 s recomeça-se.
+          const timeout = setTimeout(() => { dropWorker(); s.reject = null; reject(new Error('ZXing worker timed out.')); }, 3000);
+          const done = fn => value => { clearTimeout(timeout); s.reject = null; fn(value); };
+          s.reject = done(reject);
+          worker.onmessage = e => e.data.error ? done(reject)(new Error(e.data.error)) : done(resolve)(e.data.results);
+          worker.onerror = e => { dropWorker(); done(reject)(new Error(e.message || 'ZXing worker error.')); };
+          worker.postMessage({buffer: pixels.data.buffer, width: dw, height: dh, maxSymbols: 8, formats}, [pixels.data.buffer]);
         });
         return results.map(r => normalize(r, w, h, {x: region.x, y: region.y, scaleX: region.w / dw, scaleY: region.h / dh})).filter(Boolean);
       };
 
+      const nextFrame = () => new Promise(resolve => {
+        // requestVideoFrameCallback não dispara com o vídeo escondido ou
+        // parado: nunca esperar mais de 250 ms por ele.
+        const timer = setTimeout(resolve, 250);
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
+      });
+
       const schedule = startedAt => {
         if (!current()) return;
         const wait = Math.max(0, MIN_INTERVAL_MS - (performance.now() - startedAt));
-        s.timer = setTimeout(() => {
+        s.timer = setTimeout(async () => {
           if (!current()) return;
-          if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => decode());
-          else decode();
+          await nextFrame();
+          decode();
         }, wait);
+      };
+
+      const merge = (base, extra) => {
+        const out = [...base];
+        for (const c of extra) if (!out.some(o => o.rawValue === c.rawValue)) out.push(c);
+        return out;
+      };
+
+      const decodeNative = async (w, h, region, startedAt) => {
+        const found = await s.detector.detect(video);
+        let codes = found.map(c => normalizeNative(c, w, h)).filter(Boolean).filter(c => insideRegion(c, region));
+        if (codes.length) { s.nativeSeenAt = startedAt; s.zxingWins = 0; }
+        if (codes.some(c => c.format === 'DataMatrix')) s.dmSeenAt = startedAt;
+        const quiet = startedAt - s.nativeSeenAt > 800;
+        const noDataMatrix = startedAt - s.dmSeenAt > 800;
+        if ((quiet || noDataMatrix) && ++s.checks % 3 === 0) {
+          // O leitor nativo às vezes não vê nada (sem erro) ou falha os Data
+          // Matrix pequenos ao lado de um código de barras: o ZXing confirma.
+          const backup = await decodeZxing(w, h, region, codes.length ? ['DataMatrix'] : null);
+          if (backup.length) {
+            codes = merge(codes, backup);
+            if (quiet && ++s.zxingWins >= 2) {
+              console.warn('Native barcode detector finds nothing here; switching to ZXing.');
+              s.detector = null;
+            }
+          }
+        }
+        return codes;
       };
 
       const decode = async () => {
@@ -217,28 +247,11 @@
           if (video.paused) { resumeIfPaused(video, current); return; }
           const w = video.videoWidth, h = video.videoHeight;
           if (w > 0 && !document.hidden) {
-            const region = visibleRegion(w, h, video.clientWidth, video.clientHeight);
+            const region = visibleRegion(w, h, video.clientWidth || w, video.clientHeight || h);
             let codes;
             if (s.detector) {
               try {
-                const found = await s.detector.detect(video);
-                codes = found.map(c => normalizeNative(c, w, h)).filter(Boolean).filter(c => insideRegion(c, region));
-                // Nalguns telemóveis o leitor nativo existe mas nunca encontra
-                // nada (sem erro). Quando está calado, o ZXing confirma de vez
-                // em quando; se for este a ler, passa a ser o leitor.
-                if (codes.length) {
-                  s.nativeSeenAt = startedAt;
-                  s.zxingWins = 0;
-                } else if (startedAt - (s.nativeSeenAt || 0) > 800 && (s.checks = (s.checks || 0) + 1) % 3 === 0) {
-                  const backup = await decodeZxing(w, h, region);
-                  if (backup.length) {
-                    codes = backup;
-                    if (++s.zxingWins >= 2) {
-                      console.warn('Native barcode detector finds nothing here; switching to ZXing.');
-                      s.detector = null;
-                    }
-                  }
-                }
+                codes = await decodeNative(w, h, region, startedAt);
               } catch (error) {
                 console.warn('Native barcode detector failed, using ZXing:', error.message);
                 s.detector = null;
@@ -247,10 +260,15 @@
             } else {
               codes = await decodeZxing(w, h, region);
             }
+            if (!s.configured) {
+              s.configured = true;
+              await configureTrack(s);
+            }
             // Todas as imagens são enviadas (vazias também), para a app tirar
             // as molduras logo que os códigos saem de vista.
             if (current()) {
-              callback(JSON.stringify({videoWidth: w, videoHeight: h, engine: s.detector ? 'native' : 'zxing', codes}));
+              overlay.frameAt = performance.now();
+              callback(JSON.stringify({videoWidth: w, videoHeight: h, engine: s.detector ? 'native' : 'zxing', torch: s.torch, codes}));
             }
             s.lastCount = codes.length;
             const now = performance.now();
@@ -276,21 +294,58 @@
     }
   };
 
+  // Aplica foco e lanterna juntos: nalguns Chrome cada applyConstraints
+  // substitui o anterior, e o refoco periódico apagaria a lanterna.
+  const applyTrackConstraints = s =>
+    s.track.applyConstraints({advanced: [s.constraints]}).catch(error => console.warn('Camera constraints rejected:', error.message));
+
+  const configureTrack = async s => {
+    const track = s.track;
+    if (!track) return;
+    let caps = {};
+    try { caps = track.getCapabilities?.() || {}; } catch (_) {}
+    s.torch = !!caps.torch;
+    const modes = caps.focusMode || [];
+    clearInterval(s.focusTimer);
+    if (modes.includes('continuous')) {
+      s.constraints.focusMode = 'continuous';
+      s.focus = 'foco contínuo';
+      await applyTrackConstraints(s);
+    } else if (modes.includes('single-shot')) {
+      s.constraints.focusMode = 'single-shot';
+      s.focus = 'foco periódico';
+      await applyTrackConstraints(s);
+      s.focusTimer = setInterval(() => applyTrackConstraints(s), 2000);
+    } else {
+      delete s.constraints.focusMode;
+      s.focus = modes.length ? 'foco fixo' : '';
+    }
+  };
+
   // A zona analisada é a parte visível do vídeo; a janela da app é ignorada.
   global.opsScannerSetWindow = () => {};
 
-  // Lanterna: devolve o estado final (true/false) ou null se não houver.
+  // Lanterna: devolve o estado real (true/false) ou null se não houver luz.
   global.opsScannerSetTorch = async (video, on) => {
     const s = states.get(video);
-    if (!s?.track) return null;
+    const track = s?.track;
+    if (!track) return null;
     try {
-      try {
-        await s.track.applyConstraints({advanced: [{torch: !!on}]});
-      } catch (_) {
-        await s.track.applyConstraints({torch: !!on});
+      let caps = track.getCapabilities?.() || {};
+      if (!caps.torch && 'ImageCapture' in global) {
+        // Truque conhecido no Android: perguntar as capacidades de foto
+        // "acorda" a câmara e a luz passa a aparecer.
+        try { await new global.ImageCapture(track).getPhotoCapabilities(); } catch (_) {}
+        caps = track.getCapabilities?.() || {};
       }
-      const settings = s.track.getSettings?.() || {};
-      return 'torch' in settings ? !!settings.torch : !!on;
+      if (!caps.torch) { s.torch = false; return null; }
+      s.torch = true;
+      s.constraints.torch = !!on;
+      await track.applyConstraints({advanced: [s.constraints]});
+      const settings = track.getSettings?.() || {};
+      const real = 'torch' in settings ? settings.torch === !!on : true;
+      s.torchOn = real ? !!on : !on;
+      return s.torchOn;
     } catch (error) {
       console.warn('Torch could not change:', error.message);
       return null;
@@ -308,7 +363,9 @@
     let list;
     try { list = JSON.parse(json); } catch (_) { return; }
     const seen = new Set();
-    const now = performance.now();
+    // Tempo da imagem a que estas posições pertencem (não o do envio: a
+    // app também reenvia quando só muda a cor ou a etiqueta).
+    const now = overlay.frameAt || performance.now();
     for (const t of list) {
       seen.add(t.id);
       t.at = now;
@@ -317,7 +374,10 @@
       // não onde estava quando a imagem foi lida.
       const prev = overlay.targets.get(t.id);
       t.vx = 0; t.vy = 0;
-      if (prev) {
+      if (prev && prev.at === now) {
+        // Mesma imagem (só mudou o estado): mantém a velocidade.
+        t.vx = prev.vx || 0; t.vy = prev.vy || 0;
+      } else if (prev) {
         const dt = Math.max(0.03, (now - prev.at) / 1000);
         const vx = (t.rect.cx - prev.rect.cx) / dt, vy = (t.rect.cy - prev.rect.cy) / dt;
         const jump = Math.hypot(t.rect.cx - prev.rect.cx, t.rect.cy - prev.rect.cy) > Math.max(t.rect.w, t.rect.h) * 1.5;

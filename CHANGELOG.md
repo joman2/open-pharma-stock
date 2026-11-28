@@ -43,7 +43,17 @@
   ultra-wide, which can't focus close); continuous autofocus, or a refocus
   every 2 s when only single-shot focus exists.
 - If the native reader stays silent while ZXing finds codes, the scanner
-  switches to ZXing automatically.
+  switches to ZXing automatically (the switch counter was never initialised,
+  so it never happened); ZXing also backs up native for small Data Matrix
+  next to a barcode.
+- Camera robustness on Android: close before switching cameras, focus and
+  torch configured after frames flow (and again after the first read),
+  focus and torch applied together, torch state confirmed by the device,
+  decode loop can't stall (frame-callback and worker timeouts), window blur
+  no longer stops the camera on the web.
+- GS1: unknown AIs are skipped by their predefined length or up to the next
+  separator, so the serial number is no longer lost (no double counts).
+- Identical boxes side by side are no longer merged into one track.
 - Barcodes count only after 3 matching reads, and a different barcode read
   on top of one already tracked is ignored (no phantom products).
 - Product lists build only the visible cards.

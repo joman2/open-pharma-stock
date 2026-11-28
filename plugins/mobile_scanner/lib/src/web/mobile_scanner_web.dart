@@ -117,6 +117,12 @@ class MobileScannerWeb extends MobileScannerPlatform {
               ((JSString value) {
                 if (generation != _generation) return;
                 final map = jsonDecode(value.toDart) as Map<String, dynamic>;
+                // O telemóvel pode anunciar a lanterna só depois de arrancar.
+                if (map['torch'] == true &&
+                    _torchState == TorchState.unavailable) {
+                  _torchState = TorchState.off;
+                  _torch.add(_torchState);
+                }
                 final size = Size((map['videoWidth'] as num).toDouble(),
                     (map['videoHeight'] as num).toDouble());
                 final codes = (map['codes'] as List<dynamic>? ?? [map])
