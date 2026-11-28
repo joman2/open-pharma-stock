@@ -14,6 +14,8 @@
 - Custom template export now writes one entry per product (it only wrote the
   first one).
 - Viewport resizes with the Android on-screen keyboard.
+- Exported files are named after the inventory (e.g. "Prateleira A.txt");
+  on the web they used to download with a random name.
 
 ## v0.2.1 - Unreleased
 

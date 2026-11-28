@@ -44,6 +44,17 @@ enum ExportFormat { csv, json, txt, sifarma }
 
 enum ExportMode { standard, custom, profile }
 
+/// Nome de ficheiro a partir do nome do inventário, sem caracteres que o
+/// Windows/Android não aceitam.
+String exportFileBaseName(String sessionName) {
+  final cleaned = sessionName
+      .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'[. ]+$'), '');
+  return cleaned.isEmpty ? 'inventario' : cleaned;
+}
+
 enum ScannerVisualState { searching, detected, reading, read, paused, error }
 
 class InventoryPage extends StatefulWidget {
@@ -1347,17 +1358,19 @@ class _InventoryPageState extends State<InventoryPage>
           ExportFormat.json => 'json',
           ExportFormat.txt || ExportFormat.sifarma => 'txt',
         };
-    final prefix = format == ExportFormat.sifarma || mode == ExportMode.profile
-        ? 'contagem'
-        : 'inventario';
-    final location = await getSaveLocation(
-      suggestedName: '${prefix}_${widget.session.name}.$extension',
-    );
-    if (location == null) {
-      return;
+    // O ficheiro tem o nome do inventário (sessão), ex.: "Prateleira A.txt".
+    final fileName = '${exportFileBaseName(widget.session.name)}.$extension';
+    String target = fileName;
+    if (!kIsWeb) {
+      final location = await getSaveLocation(suggestedName: fileName);
+      if (location == null) {
+        return;
+      }
+      target = location.path;
     }
+    // No browser não há diálogo "guardar como": o nome vai no download.
     await createInventoryExportFileStore().save(
-      location.path,
+      target,
       content,
       extension == 'csv' ? 'text/csv' : 'text/plain',
     );

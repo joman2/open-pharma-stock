@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:open_pharma_stock/export/file_profile.dart';
 import 'package:open_pharma_stock/export/inventory_exporter.dart';
 import 'package:open_pharma_stock/features/inventory/data/in_memory_inventory_repository.dart';
+import 'package:open_pharma_stock/features/inventory/presentation/inventory_page.dart';
 
 import 'support/test_medication_catalog.dart';
 
@@ -77,5 +78,12 @@ void main() {
       '{{codigo}};{{quantidade}}',
     );
     expect(out.split('\n'), hasLength(2));
+  });
+
+  test('export file is named after the inventory', () {
+    expect(exportFileBaseName('Prateleira A'), 'Prateleira A');
+    expect(exportFileBaseName('Frigorífico 2/3: topo?'), 'Frigorífico 23 topo');
+    expect(exportFileBaseName(r'a\b'), 'ab');
+    expect(exportFileBaseName('  ...  '), 'inventario');
   });
 }
