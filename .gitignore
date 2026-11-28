@@ -90,3 +90,6 @@ bluestacks-*.png
 bluestacks-*.xml
 final_scanner_*.png
 ui-*.xml
+
+# Vercel CLI link (local only)
+.vercel

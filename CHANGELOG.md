@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased - Web/PWA
+
+- Brought the PWA (published at open-pharma-stock.vercel.app since
+  2026-09) into the repository: Drift/sqlite3 WASM storage, web scanner bridge
+  (ZXing WASM), optional local box OCR, install prompt, expiry calendar export,
+  offline service worker (`tool/package_web.cjs`) and Vercel headers.
+- Added the "Terminal portátil · Sifarma (TXT)" export: one line per product,
+  code and quantity zero-padded to configurable digits (default 13 + 3),
+  comma-separated, CRLF.
+- Added saved export profiles (field order, digits, separator, extension) for
+  other fixed-width files.
+- Custom template export now writes one entry per product (it only wrote the
+  first one).
+- Viewport resizes with the Android on-screen keyboard.
+
 ## v0.2.1 - Unreleased
 
 - Set the Android application ID and visible application name to

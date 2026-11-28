@@ -16,7 +16,8 @@ class GepirProvider implements MedicationRemoteProvider {
       providerName: MedicationSource.gepir,
       entry: null,
       lookupCodes: [],
-      errorMessage: 'GEPIR ainda não suporta lookup determinístico neste build.',
+      errorMessage:
+          'GEPIR ainda não suporta lookup determinístico neste build.',
     );
   }
 }

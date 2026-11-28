@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-dev",
+      "runtimeExecutable": "C:/tools/flutter/bin/flutter.bat",
+      "runtimeArgs": [
+        "run", "-d", "web-server",
+        "--web-hostname", "localhost",
+        "--web-port", "8788",
+        "--dart-define=ENABLE_BOX_OCR=true"
+      ],
+      "port": 8788
+    },
+    {
+      "name": "web-release",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [".claude/serve_web.py", "build/web", "8787"],
+      "port": 8787
+    }
+  ]
+}

@@ -22,6 +22,60 @@ class MedicationEnrichmentService {
   final Duration _requestTimeout;
   final Map<String, Future<void>> _inFlight = {};
 
+  Future<void> saveConfirmedPhotoIdentification({
+    required List<LookupHint> hints,
+    required String displayName,
+    String? activeSubstance,
+    String? strength,
+    String? pharmaceuticalForm,
+    String? presentation,
+    String? holder,
+  }) async {
+    if (hints.isEmpty || displayName.trim().isEmpty) return;
+    final primary = hints.first;
+    final recordId = '${primary.codeKind}-${primary.normalizedCode}';
+    final entry = MedicationCatalogEntry(
+      id: '${MedicationSource.photoConfirmed}::$recordId',
+      sourceName: MedicationSource.photoConfirmed,
+      sourcePriority: MedicationSourcePriority.photoConfirmed,
+      sourceRecordId: recordId,
+      canonicalCode: primary.normalizedCode,
+      displayName: displayName.trim(),
+      activeSubstance: _blankToNull(activeSubstance),
+      strength: _blankToNull(strength),
+      pharmaceuticalForm: _blankToNull(pharmaceuticalForm),
+      presentation: _blankToNull(presentation),
+      holder: _blankToNull(holder),
+      leafletUrl: null,
+      rcmUrl: null,
+      sourceUrl: null,
+      imageUrl: null,
+      updatedAt: DateTime.now(),
+    );
+    await _repository.upsertRemoteEntry(
+      RemoteProviderResult(
+        status: RemoteProviderStatus.resolved,
+        providerName: MedicationSource.photoConfirmed,
+        entry: entry,
+        lookupCodes: hints
+            .map(
+              (hint) => MedicationLookupCode(
+                id: '${MedicationSource.photoConfirmed}::$recordId::${hint.cacheKey}',
+                medicationId: entry.id,
+                normalizedCode: hint.normalizedCode,
+                codeKind: hint.codeKind,
+                isPrimary: hint == primary,
+              ),
+            )
+            .toList(),
+      ),
+      hints,
+    );
+  }
+
+  String? _blankToNull(String? value) =>
+      value == null || value.trim().isEmpty ? null : value.trim();
+
   Future<MedicationResolution> resolveNow(List<LookupHint> hints) async {
     if (hints.isEmpty) {
       return const MedicationResolution(

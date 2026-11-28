@@ -1,6 +1,6 @@
 {
   "@@locale": "id",
-  "appTitle": "Open Pharma Stock",
+  "appTitle": "open-pharma-stock",
   "m000": "$_totalBacaan",
   "m001": "$codeType|$kode",
   "m002": "$direktori/$Nama yang disarankan",

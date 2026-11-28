@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:open_pharma_stock/app/theme/app_theme.dart';
@@ -5,6 +8,7 @@ import 'package:open_pharma_stock/features/inventory/data/in_memory_inventory_re
 import 'package:open_pharma_stock/features/inventory/presentation/product_detail_page.dart';
 import 'package:open_pharma_stock/features/medication_catalog/application/lookup_hints.dart';
 import 'package:open_pharma_stock/features/medication_catalog/domain/models.dart';
+import 'package:open_pharma_stock/features/medication_catalog/photo/box_ocr_service.dart';
 
 import 'support/test_medication_catalog.dart';
 
@@ -247,4 +251,143 @@ void main() {
       isTrue,
     );
   });
+
+  testWidgets('photo job shows progress and can be cancelled once', (
+    tester,
+  ) async {
+    final repository = InMemoryInventoryRepository();
+    final session = await repository.createSession('Sessão Foto');
+    await repository.registerScan(
+      sessionId: session.id,
+      raw: '010560123456789017250101',
+    );
+    final item = (await repository.listItems(session.id)).single;
+    final ocr = _FakeBoxOcrService();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.dark),
+        home: ProductDetailPage(
+          repository: repository,
+          enrichmentService: createTestEnrichmentService(),
+          session: session,
+          item: item,
+          boxOcrService: ocr,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fotografar caixa'));
+    await tester.pump();
+
+    expect(ocr.pickCalls, 1);
+    expect(find.text('A reconhecer texto…'), findsOneWidget);
+    expect(find.text('Fotografar caixa'), findsNothing);
+
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(ocr.cancelCalls, 1);
+    expect(find.text('Fotografar caixa'), findsOneWidget);
+  });
+
+  testWidgets('empty name keeps photo review open with a field error', (
+    tester,
+  ) async {
+    final repository = InMemoryInventoryRepository();
+    final session = await repository.createSession('Sessão Revisão');
+    await repository.registerScan(
+      sessionId: session.id,
+      raw: '010560123456789017250101',
+    );
+    final item = (await repository.listItems(session.id)).single;
+    final ocr = _FakeBoxOcrService(
+      response: jsonEncode({'text': '', 'confidence': 0}),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.dark),
+        home: ProductDetailPage(
+          repository: repository,
+          enrichmentService: createTestEnrichmentService(),
+          session: session,
+          item: item,
+          boxOcrService: ocr,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fotografar caixa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar'));
+    await tester.pump();
+
+    expect(find.text('Confirmar texto da caixa'), findsOneWidget);
+    expect(find.text('O nome é obrigatório.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'Nome confirmado');
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmar texto da caixa'), findsNothing);
+  });
+
+  testWidgets('leaving the detail page cancels an active photo job', (
+    tester,
+  ) async {
+    final repository = InMemoryInventoryRepository();
+    final session = await repository.createSession('Sessão Dispose');
+    await repository.registerScan(
+      sessionId: session.id,
+      raw: '010560123456789017250101',
+    );
+    final item = (await repository.listItems(session.id)).single;
+    final ocr = _FakeBoxOcrService();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProductDetailPage(
+          repository: repository,
+          enrichmentService: createTestEnrichmentService(),
+          session: session,
+          item: item,
+          boxOcrService: ocr,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fotografar caixa'));
+    await tester.pump();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump();
+
+    expect(ocr.cancelCalls, 1);
+  });
+}
+
+class _FakeBoxOcrService implements BoxOcrService {
+  _FakeBoxOcrService({this.response});
+
+  final String? response;
+  Completer<String>? _pending;
+  int pickCalls = 0;
+  int cancelCalls = 0;
+
+  @override
+  Future<String> pickAndRecognize({void Function(String status)? onProgress}) {
+    pickCalls += 1;
+    onProgress?.call('A reconhecer texto…');
+    if (response != null) {
+      return Future.value(response);
+    }
+    _pending = Completer<String>();
+    return _pending!.future;
+  }
+
+  @override
+  Future<void> cancel() async {
+    cancelCalls += 1;
+    if (_pending case final pending? when !pending.isCompleted) {
+      pending.completeError(Exception('identificação cancelada'));
+    }
+  }
 }

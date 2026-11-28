@@ -9,11 +9,14 @@ import 'scanner_engine.dart';
 class MobileScannerEngine implements ScannerEngine {
   MobileScannerEngine({
     required ScanMode mode,
+    this.barcodeRepeatInterval = const Duration(seconds: 5),
+    DateTime Function()? clock,
     this.debugReturnImage = false,
     this.enableFallbackDecoder = false,
     this.debugDpmFrames = false,
     MobileScannerController? controller,
   }) : _mode = mode,
+       _clock = clock ?? DateTime.now,
        debug = ValueNotifier(const ScanDebugState()),
        _controller =
            controller ??
@@ -28,6 +31,8 @@ class MobileScannerEngine implements ScannerEngine {
            );
 
   ScanMode _mode;
+  Duration barcodeRepeatInterval;
+  final DateTime Function() _clock;
   final bool debugReturnImage;
   final bool enableFallbackDecoder;
   final bool debugDpmFrames;
@@ -35,20 +40,21 @@ class MobileScannerEngine implements ScannerEngine {
   final StreamController<ScanResult> _scanController =
       StreamController<ScanResult>.broadcast();
   final ValueNotifier<ScanDebugState> debug;
-  String? _lastEmittedRaw;
-  DateTime? _lastEmittedAt;
+  final Map<String, DateTime> _lastEmittedAtByRaw = {};
   Future<void>? _transition;
   bool _disposed = false;
 
   MobileScannerController get controller => _controller;
   ScanMode get mode => _mode;
-  Set<BarcodeFormat> get _acceptedFormats => _formatsForMode(_mode).toSet();
+  void setBarcodeRepeatInterval(Duration interval) {
+    barcodeRepeatInterval = interval;
+  }
 
   @override
   Stream<ScanResult> get scans => _scanController.stream;
 
   void handleDetect(BarcodeCapture capture) {
-    final now = DateTime.now();
+    final now = _clock();
     final debugLines = <String>[];
 
     if (capture.barcodes.isEmpty) {
@@ -58,27 +64,21 @@ class MobileScannerEngine implements ScannerEngine {
         final rawValue = barcode.rawValue;
         final formatHint = _formatHint(barcode.format);
         final displayValue = _debugValue(rawValue);
-        final isAllowed = _acceptedFormats.contains(barcode.format);
         final inScanWindow = barcode.inScanWindow;
 
         var line = '$formatHint: $displayValue';
-        if (!isAllowed) {
-          line += ' REJECTED_BY_MODE';
-        } else if (!inScanWindow) {
+        if (!inScanWindow) {
           line += ' OUTSIDE_ROI';
         }
         debugLines.add(line);
 
-        if (!isAllowed) {
-          continue;
-        }
         if (!inScanWindow) {
           continue;
         }
         if (rawValue == null || rawValue.isEmpty) {
           continue;
         }
-        if (!_shouldEmit(rawValue, now)) {
+        if (!_shouldEmit(rawValue, barcode.format, now)) {
           continue;
         }
         _scanController.add(ScanResult(raw: rawValue, format: formatHint));
@@ -131,8 +131,7 @@ class MobileScannerEngine implements ScannerEngine {
       return;
     }
     _mode = mode;
-    _lastEmittedRaw = null;
-    _lastEmittedAt = null;
+    _lastEmittedAtByRaw.clear();
     _debugLog('[SCANNER] mode=${mode.name}');
   }
 
@@ -173,24 +172,6 @@ class MobileScannerEngine implements ScannerEngine {
     );
   }
 
-  static List<BarcodeFormat> _formatsForMode(ScanMode mode) {
-    switch (mode) {
-      case ScanMode.dataMatrix:
-        return [BarcodeFormat.dataMatrix];
-      case ScanMode.barcodes:
-        return [
-          BarcodeFormat.ean13,
-          BarcodeFormat.ean8,
-          BarcodeFormat.upcA,
-          BarcodeFormat.upcE,
-          BarcodeFormat.code128,
-          BarcodeFormat.code39,
-          BarcodeFormat.itf,
-          BarcodeFormat.codabar,
-        ];
-    }
-  }
-
   static const List<BarcodeFormat> _supportedFormats = [
     BarcodeFormat.dataMatrix,
     BarcodeFormat.ean13,
@@ -203,21 +184,18 @@ class MobileScannerEngine implements ScannerEngine {
     BarcodeFormat.codabar,
   ];
 
-  Duration get _duplicateCooldown => switch (_mode) {
-    ScanMode.dataMatrix => const Duration(milliseconds: 1200),
-    ScanMode.barcodes => const Duration(milliseconds: 650),
-  };
-
-  bool _shouldEmit(String raw, DateTime now) {
-    final lastRaw = _lastEmittedRaw;
-    final lastAt = _lastEmittedAt;
-    if (lastRaw == raw &&
-        lastAt != null &&
-        now.difference(lastAt) < _duplicateCooldown) {
+  bool _shouldEmit(String raw, BarcodeFormat format, DateTime now) {
+    final cooldown = format != BarcodeFormat.dataMatrix
+        ? barcodeRepeatInterval
+        : const Duration(milliseconds: 1200);
+    _lastEmittedAtByRaw.removeWhere(
+      (_, timestamp) => now.difference(timestamp) >= cooldown,
+    );
+    final lastAt = _lastEmittedAtByRaw[raw];
+    if (lastAt != null && now.difference(lastAt) < cooldown) {
       return false;
     }
-    _lastEmittedRaw = raw;
-    _lastEmittedAt = now;
+    _lastEmittedAtByRaw[raw] = now;
     return true;
   }
 

@@ -176,7 +176,7 @@ void main() {
         find.text('Passo 1 de ${harness.tour.value.steps.length}'),
         findsOneWidget,
       );
-      expect(harness.tour.value.currentStep?.id, 'settings.catalog_import');
+      expect(harness.tour.value.currentStep?.id, 'sessions.new_session');
 
       await harness.tour.skip();
       await tester.pump();

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'file_profile.dart';
+
 import '../features/inventory/domain/inventory_repository.dart';
 import '../features/inventory/domain/models.dart';
 import '../features/medication_catalog/application/lookup_hints.dart';
@@ -91,23 +93,84 @@ class InventoryExporter {
     return buffer.toString().trimRight();
   }
 
+  /// Ficheiro de largura fixa (terminal portátil), segundo um perfil.
+  /// Sifarma "Leitura de Terminais Portáteis" → separador Ficheiro usa
+  /// "Dígitos do Código" 13, "Dígitos da Quantidade" 3, "Código, Quantidade".
+  Future<String> exportFixedWidth(String sessionId, FileProfile profile) async {
+    final items = await repository.listItems(sessionId);
+    return formatFixedWidth(
+      items.map((item) => (code: item.productCode, quantity: item.qty)),
+      profile,
+    );
+  }
+
+  /// Uma linha por código, sem separador nem cabeçalho, campos com zeros à
+  /// esquerda até aos dígitos do perfil, fim de linha CRLF. Códigos iguais
+  /// depois da conversão são somados; quantidades acima do máximo do campo
+  /// repartem-se por várias linhas. Códigos não numéricos ou maiores do que
+  /// o campo ficam de fora (o programa de destino não os conseguiria ler).
+  static String formatFixedWidth(
+    Iterable<({String code, int quantity})> items,
+    FileProfile profile,
+  ) {
+    final totals = <String, int>{};
+    for (final item in items) {
+      final code = fixedWidthCode(item.code, codeDigits: profile.codeDigits);
+      if (code == null || item.quantity <= 0) continue;
+      totals[code] = (totals[code] ?? 0) + item.quantity;
+    }
+    final maxQuantity = int.parse('9' * profile.quantityDigits);
+    final buffer = StringBuffer();
+    final codes = totals.keys.toList()..sort();
+    for (final code in codes) {
+      var remaining = totals[code]!;
+      while (remaining > 0) {
+        final quantity = remaining > maxQuantity ? maxQuantity : remaining;
+        final qty = quantity.toString().padLeft(profile.quantityDigits, '0');
+        final sep = profile.separator;
+        buffer.write(
+          profile.codeFirst ? '$code$sep$qty\r\n' : '$qty$sep$code\r\n',
+        );
+        remaining -= quantity;
+      }
+    }
+    return buffer.toString();
+  }
+
+  /// GTIN-14 com indicador 0 (como as leituras EAN-13 ficam guardadas)
+  /// volta a EAN-13; códigos mais curtos (EAN-8, CNP) levam zeros à esquerda.
+  static String? fixedWidthCode(String raw, {int codeDigits = 13}) {
+    var digits = raw.trim();
+    if (!RegExp(r'^\d+$').hasMatch(digits)) return null;
+    while (digits.length > codeDigits && digits.startsWith('0')) {
+      digits = digits.substring(1);
+    }
+    if (digits.length > codeDigits) return null;
+    return digits.padLeft(codeDigits, '0');
+  }
+
+  /// Modelo personalizado aplicado a cada produto (uma entrada por produto,
+  /// pela ordem da exportação).
   Future<String> buildCustomPreview(String sessionId, String template) async {
     final summary = await _buildSessionSummary(sessionId);
-    if (summary == null) {
+    if (summary == null || summary.items.isEmpty) {
       return '...';
     }
-    final topItem = summary.items.isEmpty ? null : summary.items.first;
-    final replacements = buildTemplateVariables(
-      sessionName: summary.session.name,
-      now: DateTime.now(),
-      item: topItem,
-    );
-
-    var output = template;
-    replacements.forEach((key, value) {
-      output = output.replaceAll('{{$key}}', value);
-    });
-    return output;
+    final now = DateTime.now();
+    return summary.items
+        .map((item) {
+          final replacements = buildTemplateVariables(
+            sessionName: summary.session.name,
+            now: now,
+            item: item,
+          );
+          var output = template;
+          replacements.forEach((key, value) {
+            output = output.replaceAll('{{$key}}', value);
+          });
+          return output;
+        })
+        .join('\n');
   }
 
   Map<String, String> buildTemplateVariables({
@@ -194,6 +257,8 @@ class InventoryExporter {
     switch (resolution.preferredSourceName) {
       case MedicationSource.csvManual:
         return 'CSV';
+      case MedicationSource.photoConfirmed:
+        return 'Foto confirmada';
       case MedicationSource.infarmed:
         return 'INFARMED';
       case MedicationSource.ema:

@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
-
 import 'package:drift/drift.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../features/inventory/data/app_database.dart';
 import '../settings/app_settings.dart';
 import 'app_backup_platform_bridge.dart';
+import 'app_backup_file_store.dart';
 
 class AppBackupSummary {
   const AppBackupSummary({
@@ -48,28 +46,39 @@ class AppBackupService {
     required AppDatabase database,
     required AppSettingsController settingsController,
     AppBackupPlatformBridge? platformBridge,
+    AppBackupFileStore? fileStore,
   }) : _database = database,
        _settingsController = settingsController,
-       _platformBridge = platformBridge ?? AppBackupPlatformBridge();
+       _platformBridge = platformBridge ?? AppBackupPlatformBridge(),
+       _fileStore = fileStore ?? createAppBackupFileStore();
 
   static const backupFormatVersion = 1;
 
   final AppDatabase _database;
   final AppSettingsController _settingsController;
   final AppBackupPlatformBridge _platformBridge;
+  final AppBackupFileStore _fileStore;
 
   Future<AppBackupSummary> exportToPath(String path) async {
     final payload = await _buildPayload();
     final encoder = const JsonEncoder.withIndent('  ');
-    await File(path).writeAsString(encoder.convert(payload));
+    await _fileStore.writeText(path, encoder.convert(payload));
     return _summaryFromPayload(payload);
   }
+
+  Future<String> exportToText() async {
+    final payload = await _buildPayload();
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  Future<void> saveDownload(String fileName, String content) =>
+      _fileStore.saveDownload(fileName, content);
 
   Future<AppBackupExportResult> exportNamedBackup(String fileName) async {
     final payload = await _buildPayload();
     final encoder = const JsonEncoder.withIndent('  ');
     final content = encoder.convert(payload);
-    if (Platform.isAndroid) {
+    if (_fileStore.isAndroid) {
       final downloadPath = await _platformBridge.writeBackupToDownloads(
         fileName: fileName,
         content: content,
@@ -83,7 +92,7 @@ class AppBackupService {
     }
 
     final path = await defaultExportPath(fileName);
-    await File(path).writeAsString(content);
+    await _fileStore.writeText(path, content);
     return AppBackupExportResult(
       path: path,
       summary: _summaryFromPayload(payload),
@@ -91,54 +100,34 @@ class AppBackupService {
   }
 
   Future<String> defaultExportPath(String fileName) async {
-    final directory = await _preferredBackupDirectory();
-    await directory.create(recursive: true);
-    return '${directory.path}${Platform.pathSeparator}$fileName';
+    return _fileStore.defaultPath(fileName);
   }
 
   Future<List<BackupImportCandidate>> findImportCandidates() async {
-    final directories = <String>{
-      '/storage/emulated/0/Download',
-      '/sdcard/Download',
-      '/storage/emulated/0/Documents',
-      '/sdcard/Documents',
-      '/storage/emulated/0/Android/data/open.pharma.stock/files',
-      '/sdcard/Android/data/open.pharma.stock/files',
-    };
     final candidates = <BackupImportCandidate>[];
-    for (final path in directories) {
-      final directory = Directory(path);
-      if (!await directory.exists()) {
-        continue;
-      }
-      await for (final entity in directory.list(followLinks: false)) {
-        if (entity is! File) {
-          continue;
-        }
-        final name = entity.uri.pathSegments.isEmpty
-            ? entity.path
-            : entity.uri.pathSegments.last;
-        final lowercase = name.toLowerCase();
-        if (!lowercase.endsWith('.opsbackup.json') &&
-            !lowercase.contains('open-pharma-stock-backup')) {
-          continue;
-        }
-        final stat = await entity.stat();
-        candidates.add(
-          BackupImportCandidate(
-            path: entity.path,
-            label: name,
-            modifiedAt: stat.modified,
-          ),
-        );
-      }
+    for (final file in await _fileStore.findCandidates()) {
+      candidates.add(
+        BackupImportCandidate(
+          path: file.path,
+          label: file.label,
+          modifiedAt: file.modifiedAt,
+        ),
+      );
     }
     candidates.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
     return candidates;
   }
 
   Future<AppBackupSummary> importFromPath(String path) async {
-    final raw = jsonDecode(await File(path).readAsString());
+    final raw = jsonDecode(await _fileStore.readText(path));
+    return _importRaw(raw);
+  }
+
+  Future<AppBackupSummary> importFromText(String text) async {
+    return _importRaw(jsonDecode(text));
+  }
+
+  Future<AppBackupSummary> _importRaw(Object? raw) async {
     if (raw is! Map<String, dynamic>) {
       throw const FormatException('Formato de backup inválido.');
     }
@@ -147,16 +136,32 @@ class AppBackupService {
       throw FormatException('Versão de backup não suportada: $version');
     }
 
-    final preferences = _readSectionMap(raw, 'preferences');
-    final sessions = _readSectionList(raw, 'inventorySessions');
-    final scans = _readSectionList(raw, 'scanEvents');
-    final catalogEntries = _readSectionList(raw, 'medicationCatalogEntries');
+    final payload = Map<String, Object?>.from(raw);
+    _validateSectionContainers(payload);
+    final preferences = _readSectionMap(payload, 'preferences');
+    final sessions = _readSectionList(payload, 'inventorySessions');
+    final scans = _readSectionList(payload, 'scanEvents');
+    final catalogEntries = _readSectionList(
+      payload,
+      'medicationCatalogEntries',
+    );
     final lookupCodes = _readSectionList(raw, 'medicationLookupCodes');
     final enrichmentStatuses = _readSectionList(
       raw,
       'medicationEnrichmentStatus',
     );
     final catalogState = _readSectionList(raw, 'medicationCatalogState');
+
+    _validateImportPayload(
+      payload,
+      preferences: preferences,
+      sessions: sessions,
+      scans: scans,
+      catalogEntries: catalogEntries,
+      lookupCodes: lookupCodes,
+      enrichmentStatuses: enrichmentStatuses,
+      catalogState: catalogState,
+    );
 
     await _database.transaction(() async {
       await _database.delete(_database.scanEvents).go();
@@ -240,9 +245,14 @@ class AppBackupService {
     return AppBackupSummary(
       sessionCount: _readSectionList(payload, 'inventorySessions').length,
       scanCount: _readSectionList(payload, 'scanEvents').length,
-      catalogEntryCount:
-          _readSectionList(payload, 'medicationCatalogEntries').length,
-      lookupCodeCount: _readSectionList(payload, 'medicationLookupCodes').length,
+      catalogEntryCount: _readSectionList(
+        payload,
+        'medicationCatalogEntries',
+      ).length,
+      lookupCodeCount: _readSectionList(
+        payload,
+        'medicationLookupCodes',
+      ).length,
       preferenceCount: preferences.length,
     );
   }
@@ -252,7 +262,243 @@ class AppBackupService {
     'name': row.name,
     'createdAt': row.createdAt.toUtc().toIso8601String(),
     'updatedAt': row.updatedAt.toUtc().toIso8601String(),
+    'barcodeQuantityPromptEnabled': row.barcodeQuantityPromptEnabled,
   };
+
+  void _validateSectionContainers(Map<String, Object?> payload) {
+    const mapSections = ['preferences'];
+    const listSections = [
+      'inventorySessions',
+      'scanEvents',
+      'medicationCatalogEntries',
+      'medicationLookupCodes',
+      'medicationEnrichmentStatus',
+      'medicationCatalogState',
+    ];
+    for (final section in mapSections) {
+      if (payload[section] is! Map) {
+        throw FormatException('Secção inválida: $section');
+      }
+    }
+    for (final section in listSections) {
+      if (payload[section] is! List) {
+        throw FormatException('Lista inválida: $section');
+      }
+    }
+  }
+
+  void _validateImportPayload(
+    Map<String, Object?> payload, {
+    required Map<String, Object?> preferences,
+    required List<Map<String, Object?>> sessions,
+    required List<Map<String, Object?>> scans,
+    required List<Map<String, Object?>> catalogEntries,
+    required List<Map<String, Object?>> lookupCodes,
+    required List<Map<String, Object?>> enrichmentStatuses,
+    required List<Map<String, Object?>> catalogState,
+  }) {
+    for (final section in const [
+      'preferences',
+      'inventorySessions',
+      'scanEvents',
+      'medicationCatalogEntries',
+      'medicationLookupCodes',
+      'medicationEnrichmentStatus',
+      'medicationCatalogState',
+    ]) {
+      if (!payload.containsKey(section)) {
+        throw FormatException('Secção obrigatória em falta: $section');
+      }
+    }
+
+    _validatePreferences(preferences);
+    final sessionIds = _validateRows(
+      'inventorySessions',
+      sessions,
+      requiredStrings: const ['id', 'name'],
+      requiredDates: const ['createdAt', 'updatedAt'],
+      optionalBools: const ['barcodeQuantityPromptEnabled'],
+    );
+    final catalogIds = _validateRows(
+      'medicationCatalogEntries',
+      catalogEntries,
+      requiredStrings: const [
+        'id',
+        'sourceName',
+        'sourceRecordId',
+        'canonicalCode',
+        'displayName',
+      ],
+      requiredInts: const ['sourcePriority'],
+      requiredDates: const ['updatedAt'],
+      optionalStrings: const [
+        'activeSubstance',
+        'strength',
+        'pharmaceuticalForm',
+        'presentation',
+        'holder',
+        'leafletUrl',
+        'rcmUrl',
+        'sourceUrl',
+        'imageUrl',
+      ],
+    );
+    _validateRows(
+      'scanEvents',
+      scans,
+      requiredStrings: const [
+        'id',
+        'sessionId',
+        'productCode',
+        'codeType',
+        'raw',
+      ],
+      requiredDates: const ['createdAt'],
+      requiredBools: const ['isDeleted'],
+      optionalStrings: const ['serialNumber', 'lot', 'expiry'],
+    );
+    _validateRows(
+      'medicationLookupCodes',
+      lookupCodes,
+      requiredStrings: const [
+        'id',
+        'medicationId',
+        'normalizedCode',
+        'codeKind',
+      ],
+      requiredBools: const ['isPrimary'],
+    );
+    _validateRows(
+      'medicationEnrichmentStatus',
+      enrichmentStatuses,
+      requiredStrings: const ['id', 'normalizedCode', 'codeKind'],
+      optionalDates: const [
+        'lastAttemptedAt',
+        'lastSucceededAt',
+        'lastFailedAt',
+        'nextRetryAt',
+      ],
+      optionalInts: const ['attemptCount'],
+      optionalStrings: const ['lastError', 'lastProviderName'],
+    );
+    _validateRows(
+      'medicationCatalogState',
+      catalogState,
+      requiredStrings: const ['id'],
+      optionalDates: const ['csvLastImportedAt'],
+      optionalInts: const ['csvEntryCount'],
+      optionalStrings: const ['csvSourceLabel'],
+    );
+
+    for (final row in scans) {
+      if (!sessionIds.contains(row['sessionId'])) {
+        throw FormatException('scanEvents referencia sessão inexistente');
+      }
+    }
+    for (final row in lookupCodes) {
+      if (!catalogIds.contains(row['medicationId'])) {
+        throw FormatException(
+          'medicationLookupCodes referencia medicamento inexistente',
+        );
+      }
+    }
+  }
+
+  Set<String> _validateRows(
+    String section,
+    List<Map<String, Object?>> rows, {
+    List<String> requiredStrings = const [],
+    List<String> optionalStrings = const [],
+    List<String> requiredInts = const [],
+    List<String> optionalInts = const [],
+    List<String> requiredBools = const [],
+    List<String> optionalBools = const [],
+    List<String> requiredDates = const [],
+    List<String> optionalDates = const [],
+  }) {
+    final ids = <String>{};
+    for (final row in rows) {
+      for (final key in requiredStrings) {
+        _requireType<String>(section, row, key);
+      }
+      for (final key in requiredInts) {
+        _requireType<int>(section, row, key);
+      }
+      for (final key in requiredBools) {
+        _requireType<bool>(section, row, key);
+      }
+      for (final key in requiredDates) {
+        _requireDate(section, row, key);
+      }
+      for (final key in optionalStrings) {
+        _optionalType<String>(section, row, key);
+      }
+      for (final key in optionalInts) {
+        _optionalType<int>(section, row, key);
+      }
+      for (final key in optionalBools) {
+        _optionalType<bool>(section, row, key);
+      }
+      for (final key in optionalDates) {
+        _optionalDate(section, row, key);
+      }
+      final id = row['id'];
+      if (id is String && !ids.add(id)) {
+        throw FormatException('ID duplicado em $section: $id');
+      }
+    }
+    return ids;
+  }
+
+  void _validatePreferences(Map<String, Object?> preferences) {
+    for (final entry in preferences.entries) {
+      if (entry.value is! Map) {
+        throw FormatException('Preferência inválida: ${entry.key}');
+      }
+      final value = Map<String, Object?>.from(entry.value! as Map);
+      final type = value['type'];
+      final stored = value['value'];
+      final valid = switch (type) {
+        'bool' => stored is bool,
+        'int' => stored is int,
+        'double' => stored is num,
+        'string' => stored is String,
+        'stringList' =>
+          stored is List && stored.every((item) => item is String),
+        _ => false,
+      };
+      if (!valid) {
+        throw FormatException('Preferência inválida: ${entry.key}');
+      }
+    }
+  }
+
+  void _requireType<T>(String section, Map<String, Object?> row, String key) {
+    if (row[key] is! T) {
+      throw FormatException('Campo inválido em $section: $key');
+    }
+  }
+
+  void _optionalType<T>(String section, Map<String, Object?> row, String key) {
+    final value = row[key];
+    if (value != null && value is! T) {
+      throw FormatException('Campo inválido em $section: $key');
+    }
+  }
+
+  void _requireDate(String section, Map<String, Object?> row, String key) {
+    if (row[key] is! String || DateTime.tryParse(row[key]! as String) == null) {
+      throw FormatException('Data inválida em $section: $key');
+    }
+  }
+
+  void _optionalDate(String section, Map<String, Object?> row, String key) {
+    final value = row[key];
+    if (value != null &&
+        (value is! String || DateTime.tryParse(value) == null)) {
+      throw FormatException('Data inválida em $section: $key');
+    }
+  }
 
   InventorySessionsCompanion _inventorySessionCompanion(
     Map<String, Object?> row,
@@ -261,6 +507,9 @@ class AppBackupService {
     name: row['name']! as String,
     createdAt: _readDateTime(row, 'createdAt'),
     updatedAt: _readDateTime(row, 'updatedAt'),
+    barcodeQuantityPromptEnabled: Value(
+      _value<bool>(row['barcodeQuantityPromptEnabled']) ?? false,
+    ),
   );
 
   Map<String, Object?> _scanEventMap(ScanEventRow row) => {
@@ -443,14 +692,4 @@ class AppBackupService {
   }
 
   T? _value<T>(Object? value) => value is T ? value : null;
-
-  Future<Directory> _preferredBackupDirectory() async {
-    if (Platform.isAndroid) {
-      final external = await getExternalStorageDirectory();
-      if (external != null) {
-        return external;
-      }
-    }
-    return getApplicationDocumentsDirectory();
-  }
 }

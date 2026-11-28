@@ -67,6 +67,22 @@ repository Apache-2.0 license:
 - Android launcher icon derivatives under `android/app/src/main/res/mipmap-*`
 - `fastlane/metadata/android/en-US/images/icon.png`
 
+## Web scanner decoder
+
+The Web scanner bundles `zxing-wasm` 3.1.3 reader assets. `web/zxing/reader.js`
+is MIT licensed; see `web/zxing/LICENSE-MIT.txt`. The bundled ZXing-C++ decoder
+is Apache-2.0 licensed; see `web/zxing/LICENSE-APACHE.txt`. The SHA-256 for
+`web/zxing/reader.wasm` is `2ebda08a93eea3efcd8399cda6b276e6a0b1de4fec60b4d8988a047de4c6d1ba`.
+
+## Web box text recognition
+
+The optional photo-identification flow bundles `tesseract.js` 7.0.0 and
+`tesseract.js-core` 7.0.0 under the Apache License 2.0. Portuguese trained data
+comes from `@tesseract.js-data/por` 1.0.0 (Tesseract data 4.0.0 best integer
+model), also distributed under the Apache License 2.0. These assets are stored
+under `web/ocr` and loaded locally only when the user requests photo
+identification.
+
 ## Release Note
 
 `v0.1.0-poc` is a source and technical preview. A public APK requires a separate

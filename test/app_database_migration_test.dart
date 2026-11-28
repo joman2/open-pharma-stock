@@ -34,9 +34,7 @@ void main() {
 
     final database = AppDatabase.forTesting(NativeDatabase(File(dbPath)));
     final tables = await database
-        .customSelect(
-          "SELECT name FROM sqlite_master WHERE type = 'table'",
-        )
+        .customSelect("SELECT name FROM sqlite_master WHERE type = 'table'")
         .get();
     final names = tables.map((row) => row.read<String>('name')).toSet();
 
@@ -44,9 +42,9 @@ void main() {
     expect(names, contains('medication_lookup_codes'));
     expect(names, contains('medication_enrichment_status'));
     expect(names, contains('medication_catalog_state'));
-    final enrichmentColumns = await database.customSelect(
-      "PRAGMA table_info('medication_enrichment_status')",
-    ).get();
+    final enrichmentColumns = await database
+        .customSelect("PRAGMA table_info('medication_enrichment_status')")
+        .get();
     final columnNames = enrichmentColumns
         .map((row) => row.read<String>('name'))
         .toSet();

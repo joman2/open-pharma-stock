@@ -203,7 +203,8 @@ class LookupHints {
     if (hints.isEmpty) {
       return null;
     }
-    final ordered = [...hints]..sort((a, b) => b.priority.compareTo(a.priority));
+    final ordered = [...hints]
+      ..sort((a, b) => b.priority.compareTo(a.priority));
     return ordered.first;
   }
 

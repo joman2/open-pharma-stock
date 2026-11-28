@@ -10,7 +10,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
   plugin_platform_interface: ^2.0.2
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:
@@ -23,3 +26,6 @@ flutter:
       android:
         package: dev.steenbakker.mobile_scanner
         pluginClass: MobileScannerPlugin
+      web:
+        pluginClass: MobileScannerWeb
+        fileName: src/web/mobile_scanner_web.dart

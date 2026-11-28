@@ -48,8 +48,7 @@ class TestMedicationCatalogRepository implements MedicationCatalogRepository {
     String normalizedCode,
     String codeKind, {
     String? providerName,
-  }
-  ) async {
+  }) async {
     final current = _statusByLookupKey['$codeKind|$normalizedCode'];
     _statusByLookupKey['$codeKind|$normalizedCode'] = EnrichmentStatus(
       id: '$codeKind|$normalizedCode',
@@ -93,8 +92,7 @@ class TestMedicationCatalogRepository implements MedicationCatalogRepository {
     String normalizedCode,
     String codeKind, {
     String? providerName,
-  }
-  ) async {
+  }) async {
     _statusByLookupKey['$codeKind|$normalizedCode'] = EnrichmentStatus(
       id: '$codeKind|$normalizedCode',
       normalizedCode: normalizedCode,

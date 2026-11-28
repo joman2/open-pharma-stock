@@ -15,7 +15,10 @@ abstract class MedicationCatalogRepository {
     Iterable<String> lookupKeys,
   );
 
-  Future<void> upsertRemoteEntry(RemoteProviderResult result, List<LookupHint> hints);
+  Future<void> upsertRemoteEntry(
+    RemoteProviderResult result,
+    List<LookupHint> hints,
+  );
 
   Future<CatalogState?> getCatalogState();
 

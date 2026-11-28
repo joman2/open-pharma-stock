@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 
 final class AppPalette {
-  static const Color background = Color(0xFF191B1F);
-  static const Color backgroundRaised = Color(0xFF1F2227);
-  static const Color surface = Color(0xFF23262C);
-  static const Color surfaceMuted = Color(0xFF2B2F36);
-  static const Color surfaceStrong = Color(0xFF111317);
-  static const Color cardBorder = Color(0xFF2D3138);
-  static const Color textPrimary = Color(0xFFF4F5F7);
-  static const Color textSecondary = Color(0xFFB7BBC7);
-  static const Color textMuted = Color(0xFF7F8695);
-  static const Color accent = Color(0xFFC9DCF7);
-  static const Color accentStrong = Color(0xFF9FC3F1);
-  static const Color accentInk = Color(0xFF113A62);
+  static const Color background = Color(0xFF15181B);
+  static const Color backgroundRaised = Color(0xFF1B2023);
+  static const Color surface = Color(0xFF20262A);
+  static const Color surfaceMuted = Color(0xFF293136);
+  static const Color surfaceStrong = Color(0xFF101315);
+  static const Color cardBorder = Color(0xFF394248);
+  static const Color textPrimary = Color(0xFFF2F5F4);
+  static const Color textSecondary = Color(0xFFAAB5B5);
+  static const Color textMuted = Color(0xFF84908F);
+  static const Color accent = Color(0xFF19C6B4);
+  static const Color accentStrong = Color(0xFF56D8CB);
+  static const Color accentInk = Color(0xFF062F2C);
   static const Color warning = Color(0xFF544724);
   static const Color warningText = Color(0xFFFFC44D);
   static const Color success = Color(0xFF0CCB8E);
@@ -64,19 +64,19 @@ ThemeData buildAppTheme(Brightness brightness) {
 
   final textTheme = base.textTheme.copyWith(
     headlineMedium: base.textTheme.headlineMedium?.copyWith(
-      fontSize: 34,
+      fontSize: 30,
       fontWeight: FontWeight.w800,
       color: scheme.onSurface,
       letterSpacing: -0.8,
     ),
     headlineSmall: base.textTheme.headlineSmall?.copyWith(
-      fontSize: 28,
+      fontSize: 27,
       fontWeight: FontWeight.w800,
       color: scheme.onSurface,
       letterSpacing: -0.6,
     ),
     titleLarge: base.textTheme.titleLarge?.copyWith(
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: FontWeight.w800,
       color: scheme.onSurface,
       letterSpacing: -0.4,
@@ -140,8 +140,8 @@ ThemeData buildAppTheme(Brightness brightness) {
       style: FilledButton.styleFrom(
         backgroundColor: AppPalette.accent,
         foregroundColor: AppPalette.accentInk,
-        minimumSize: const Size.fromHeight(62),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        minimumSize: const Size.fromHeight(52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: textTheme.titleMedium,
       ),
     ),
@@ -149,32 +149,32 @@ ThemeData buildAppTheme(Brightness brightness) {
       style: OutlinedButton.styleFrom(
         foregroundColor: scheme.onSurface,
         side: const BorderSide(color: AppPalette.cardBorder),
-        minimumSize: const Size.fromHeight(62),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        minimumSize: const Size.fromHeight(52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: textTheme.titleMedium,
       ),
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
       backgroundColor: AppPalette.accent,
       foregroundColor: AppPalette.accentInk,
-      sizeConstraints: const BoxConstraints.tightFor(width: 68, height: 68),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      sizeConstraints: const BoxConstraints.tightFor(width: 56, height: 56),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: AppPalette.surface,
       hintStyle: const TextStyle(color: AppPalette.textMuted),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: AppPalette.cardBorder),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: AppPalette.cardBorder),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(
           color: AppPalette.accentStrong,
           width: 1.5,

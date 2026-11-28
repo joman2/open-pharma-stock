@@ -1,0 +1,66 @@
+[
+  {
+    "id": "gs1_serial_deduplication",
+    "sessionQuantityPrompt": false,
+    "commands": [
+      {"op": "scan", "raw": "]d2010560036021092421SERIAL-A\u001d10LOT-A\u001d17270531"},
+      {"op": "scan", "raw": "]d2010560036021092421SERIAL-A\u001d10LOT-A\u001d17270531"},
+      {"op": "scan", "raw": "]d2010560036021092421SERIAL-B\u001d10LOT-A\u001d17270531"}
+    ],
+    "expected": {
+      "duplicateResults": [false, true, false],
+      "items": [{"productCode": "05600360210924", "codeType": "GTIN", "qty": 2}],
+      "events": [
+        {"productCode": "05600360210924", "codeType": "GTIN", "raw": "]d2010560036021092421SERIAL-A\u001d10LOT-A\u001d17270531", "serialNumber": "SERIAL-A", "lot": "LOT-A", "expiry": "2027-05-31", "isDeleted": false},
+        {"productCode": "05600360210924", "codeType": "GTIN", "raw": "]d2010560036021092421SERIAL-B\u001d10LOT-A\u001d17270531", "serialNumber": "SERIAL-B", "lot": "LOT-A", "expiry": "2027-05-31", "isDeleted": false}
+      ]
+    }
+  },
+  {
+    "id": "ean13_leading_zero_and_repeat",
+    "sessionQuantityPrompt": false,
+    "commands": [
+      {"op": "scan", "raw": "7891234567890"},
+      {"op": "scan", "raw": "7891234567890"}
+    ],
+    "expected": {
+      "duplicateResults": [false, false],
+      "items": [{"productCode": "07891234567890", "codeType": "GTIN", "qty": 2}],
+      "events": [
+        {"productCode": "07891234567890", "codeType": "GTIN", "raw": "7891234567890", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": false},
+        {"productCode": "07891234567890", "codeType": "GTIN", "raw": "7891234567890", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": false}
+      ]
+    }
+  },
+  {
+    "id": "soft_delete_preserves_event_history",
+    "sessionQuantityPrompt": false,
+    "commands": [
+      {"op": "scan", "raw": "12345670"},
+      {"op": "scan", "raw": "12345670"},
+      {"op": "deleteFirstEvent"}
+    ],
+    "expected": {
+      "items": [{"productCode": "12345670", "codeType": "EAN", "qty": 1}],
+      "events": [
+        {"productCode": "12345670", "codeType": "EAN", "raw": "12345670", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": true},
+        {"productCode": "12345670", "codeType": "EAN", "raw": "12345670", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": false}
+      ]
+    }
+  },
+  {
+    "id": "session_quantity_preference",
+    "sessionQuantityPrompt": true,
+    "commands": [{"op": "setQuantityPrompt", "enabled": false}],
+    "expected": {"sessionQuantityPrompt": false, "items": [], "events": []}
+  },
+  {
+    "id": "session_deletion_removes_events",
+    "sessionQuantityPrompt": true,
+    "commands": [
+      {"op": "scan", "raw": "00012345678905"},
+      {"op": "deleteSession"}
+    ],
+    "expected": {"sessionExists": false, "items": [], "events": []}
+  }
+]

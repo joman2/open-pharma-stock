@@ -7,6 +7,7 @@ import '../../../app/settings/settings_scope.dart';
 import '../../../app/settings/settings_page.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/tour/app_tour_targets.dart';
+import '../../../app/tour/app_tour_scope.dart';
 import '../../../l10n/localized_text.dart';
 import '../../../export/inventory_exporter.dart';
 import '../domain/inventory_repository.dart';
@@ -69,6 +70,7 @@ class _SessionsPageState extends State<SessionsPage> {
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => SettingsPage(
+            inventoryRepository: widget.repository,
             backupService: widget.backupService,
             catalogImporter: widget.catalogImporter,
             catalogRepository: widget.catalogRepository,
@@ -197,142 +199,181 @@ class _SessionsPageState extends State<SessionsPage> {
     final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _loadSessions,
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              context.s(18),
-              context.s(18),
-              context.s(18),
-              context.s(132),
-            ),
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: RefreshIndicator(
+              onRefresh: _loadSessions,
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(
+                  context.s(18),
+                  context.s(18),
+                  context.s(18),
+                  context.s(132),
+                ),
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'open-pharma-stock',
-                          style: theme.textTheme.headlineSmall,
-                        ),
-                        SizedBox(height: context.s(3)),
-                        Text(
-                          'sessões de inventário',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ],
-                    ),
-                  ),
-                  TourTargetAnchor(
-                    targetId: AppTourTargetId.sessionsSettingsButton,
-                    child: IconButton(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => SettingsPage(
-                              backupService: widget.backupService,
-                              catalogImporter: widget.catalogImporter,
-                              catalogRepository: widget.catalogRepository,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'open-pharma-stock',
+                              style: theme.textTheme.titleMedium,
                             ),
+                          ],
+                        ),
+                      ),
+                      TourTargetAnchor(
+                        targetId: AppTourTargetId.sessionsSettingsButton,
+                        child: IconButton(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => SettingsPage(
+                                  inventoryRepository: widget.repository,
+                                  backupService: widget.backupService,
+                                  catalogImporter: widget.catalogImporter,
+                                  catalogRepository: widget.catalogRepository,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.settings_outlined),
+                          tooltip: context.tr('Definições'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: context.s(24)),
+                  Text('Sessões', style: theme.textTheme.headlineSmall),
+                  SizedBox(height: context.s(4)),
+                  Text(
+                    'Escolha onde vai contar.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  SizedBox(height: context.s(20)),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.sessionsSessionList,
+                    child: _sessions.isEmpty
+                        ? Card(
+                            child: Padding(
+                              padding: EdgeInsets.all(context.s(28)),
+                              child: Column(
+                                children: [
+                                  Icon(
+                                    Icons.inventory_2_outlined,
+                                    size: context.s(54),
+                                    color: context.palette.textMuted,
+                                  ),
+                                  SizedBox(height: context.s(16)),
+                                  Text(
+                                    'Ainda não há sessões',
+                                    style: theme.textTheme.titleLarge,
+                                  ),
+                                  SizedBox(height: context.s(10)),
+                                  Text(
+                                    'Crie a primeira sessão para começar a contar embalagens.',
+                                    style: theme.textTheme.bodyMedium,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : Column(
+                            children: _sessions.asMap().entries.map((entry) {
+                              final index = entry.key;
+                              final session = entry.value;
+                              final card = Padding(
+                                padding: EdgeInsets.only(bottom: context.s(16)),
+                                child: FutureBuilder<_SessionStats>(
+                                  future: _loadSessionStats(session.id),
+                                  builder: (context, snapshot) {
+                                    final stats =
+                                        snapshot.data ??
+                                        const _SessionStats(
+                                          products: 0,
+                                          reads: 0,
+                                        );
+                                    return _SessionCard(
+                                      session: session,
+                                      stats: stats,
+                                      onOpen: () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => InventoryPage(
+                                              repository: widget.repository,
+                                              exporter: widget.exporter,
+                                              backupService:
+                                                  widget.backupService,
+                                              enrichmentService:
+                                                  widget.enrichmentService,
+                                              catalogImporter:
+                                                  widget.catalogImporter,
+                                              catalogRepository:
+                                                  widget.catalogRepository,
+                                              session: session,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      onDelete: () => _confirmDelete(session),
+                                    );
+                                  },
+                                ),
+                              );
+                              if (index == 0) {
+                                return TourTargetAnchor(
+                                  targetId:
+                                      AppTourTargetId.sessionsFirstSessionCard,
+                                  child: card,
+                                );
+                              }
+                              return card;
+                            }).toList(),
                           ),
-                        );
-                      },
-                      icon: const Icon(Icons.settings_outlined),
-                      tooltip: context.tr('Definições'),
-                    ),
                   ),
                 ],
               ),
-              SizedBox(height: context.s(32)),
-              TourTargetAnchor(
-                targetId: AppTourTargetId.sessionsSessionList,
-                child: _sessions.isEmpty
-                    ? Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(context.s(28)),
-                          child: Column(
-                            children: [
-                              Icon(
-                                Icons.inventory_2_outlined,
-                                size: context.s(54),
-                                color: context.palette.textMuted,
-                              ),
-                              SizedBox(height: context.s(16)),
-                              Text(
-                                'Ainda não há sessões',
-                                style: theme.textTheme.titleLarge,
-                              ),
-                              SizedBox(height: context.s(10)),
-                              Text(
-                                'Crie a primeira sessão para começar a contar embalagens.',
-                                style: theme.textTheme.bodyMedium,
-                                textAlign: TextAlign.center,
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : Column(
-                        children: _sessions.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final session = entry.value;
-                          final card = Padding(
-                            padding: EdgeInsets.only(bottom: context.s(16)),
-                            child: FutureBuilder<_SessionStats>(
-                              future: _loadSessionStats(session.id),
-                              builder: (context, snapshot) {
-                                final stats =
-                                    snapshot.data ??
-                                    const _SessionStats(products: 0, reads: 0);
-                                return _SessionCard(
-                                  session: session,
-                                  stats: stats,
-                                  onOpen: () {
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => InventoryPage(
-                                          repository: widget.repository,
-                                          exporter: widget.exporter,
-                                          backupService: widget.backupService,
-                                          enrichmentService:
-                                              widget.enrichmentService,
-                                          catalogImporter:
-                                              widget.catalogImporter,
-                                          catalogRepository:
-                                              widget.catalogRepository,
-                                          session: session,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                  onDelete: () => _confirmDelete(session),
-                                );
-                              },
-                            ),
-                          );
-                          if (index == 0) {
-                            return TourTargetAnchor(
-                              targetId:
-                                  AppTourTargetId.sessionsFirstSessionCard,
-                              child: card,
-                            );
-                          }
-                          return card;
-                        }).toList(),
-                      ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
-      floatingActionButton: TourTargetAnchor(
-        targetId: AppTourTargetId.sessionsNewSessionFab,
-        child: FloatingActionButton(
-          onPressed: _openNewSessionPage,
-          child: Icon(Icons.add, size: context.s(38)),
+      bottomNavigationBar: SafeArea(
+        minimum: EdgeInsets.fromLTRB(
+          context.s(18),
+          context.s(8),
+          context.s(18),
+          context.s(14),
+        ),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextButton.icon(
+                  onPressed: () =>
+                      AppTourScope.maybeOf(context)?.startManualTour(),
+                  icon: const Icon(Icons.play_circle_outline),
+                  label: const Text('Rever tutorial'),
+                ),
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.sessionsNewSessionFab,
+                  child: FilledButton.icon(
+                    onPressed: _openNewSessionPage,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Nova sessão'),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -515,7 +556,7 @@ class _NewSessionPageState extends State<NewSessionPage> {
                       ),
                       SizedBox(height: context.s(32)),
                       Card(
-                        color: const Color(0xFF0F5A9D),
+                        color: context.palette.surfaceMuted,
                         child: Padding(
                           padding: EdgeInsets.all(context.s(18)),
                           child: Row(
@@ -523,7 +564,7 @@ class _NewSessionPageState extends State<NewSessionPage> {
                             children: [
                               Icon(
                                 Icons.info,
-                                color: Colors.white,
+                                color: context.palette.accent,
                                 size: context.s(22),
                               ),
                               SizedBox(width: context.s(14)),
@@ -531,7 +572,9 @@ class _NewSessionPageState extends State<NewSessionPage> {
                                 child: Text(
                                   'Poderá exportar os dados e limpar as contagens a qualquer momento após começar.',
                                   style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(color: Colors.white),
+                                      ?.copyWith(
+                                        color: context.palette.textPrimary,
+                                      ),
                                 ),
                               ),
                             ],
@@ -582,14 +625,15 @@ class _SessionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    return Material(
+      color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(context.s(22)),
+        borderRadius: BorderRadius.circular(context.s(14)),
         onTap: onOpen,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            context.s(18),
-            context.s(18),
+            context.s(12),
+            context.s(14),
             context.s(12),
             context.s(18),
           ),
@@ -603,7 +647,7 @@ class _SessionCard extends StatelessWidget {
                       session.name,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    SizedBox(height: context.s(10)),
+                    SizedBox(height: context.s(5)),
                     Text(
                       context.trFormat(r'$date • $products produtos', {
                         'date': _formatDate(session.updatedAt),
@@ -611,7 +655,7 @@ class _SessionCard extends StatelessWidget {
                       }),
                       style: Theme.of(context).textTheme.bodyMedium,
                     ),
-                    SizedBox(height: context.s(10)),
+                    SizedBox(height: context.s(4)),
                     Text(
                       context.trFormat(r'$reads leituras', {
                         'reads': stats.reads,
@@ -637,7 +681,7 @@ class _SessionCard extends StatelessWidget {
                     ],
                     icon: const Icon(Icons.more_vert),
                   ),
-                  SizedBox(height: context.s(14)),
+                  SizedBox(height: context.s(4)),
                   Icon(
                     Icons.chevron_right,
                     color: context.palette.textMuted,

@@ -101,13 +101,14 @@ class DriftInventoryRepository implements InventoryRepository {
     bool enabled,
   ) async {
     final now = DateTime.now();
-    await (db.update(db.inventorySessions)..where((t) => t.id.equals(sessionId)))
-        .write(
-          InventorySessionsCompanion(
-            updatedAt: Value(now),
-            barcodeQuantityPromptEnabled: Value(enabled),
-          ),
-        );
+    await (db.update(
+      db.inventorySessions,
+    )..where((t) => t.id.equals(sessionId))).write(
+      InventorySessionsCompanion(
+        updatedAt: Value(now),
+        barcodeQuantityPromptEnabled: Value(enabled),
+      ),
+    );
     final updated = await getSession(sessionId);
     if (updated == null) {
       throw StateError('Sessão não encontrada: $sessionId');

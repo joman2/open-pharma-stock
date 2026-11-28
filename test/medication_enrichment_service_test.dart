@@ -82,41 +82,42 @@ void main() {
     );
 
     final service = createTestEnrichmentService(repository: repository);
-    final resolution = await service.resolveNow(
-      const [
-        LookupHint(
-          normalizedCode: '56012345678901',
-          codeKind: MedicationCodeKind.gtin,
-          label: 'GTIN',
-        ),
-      ],
-    );
+    final resolution = await service.resolveNow(const [
+      LookupHint(
+        normalizedCode: '56012345678901',
+        codeKind: MedicationCodeKind.gtin,
+        label: 'GTIN',
+      ),
+    ]);
 
     expect(resolution.medication?.entry.displayName, 'Medicamento CSV');
     expect(resolution.preferredSourceName, MedicationSource.csvManual);
   });
 
-  test('negative caching avoids repeated INFARMED calls during cooldown', () async {
-    final repository = TestMedicationCatalogRepository();
-    final provider = _CountingInfarmedProvider();
-    final service = MedicationEnrichmentService(
-      repository: repository,
-      remoteProviders: [provider],
-      remoteLookupEnabled: () => true,
-    );
-    const hints = [
-      LookupHint(
-        normalizedCode: '1234567',
-        codeKind: MedicationCodeKind.ptReg,
-        label: 'PT_REG',
-      ),
-    ];
+  test(
+    'negative caching avoids repeated INFARMED calls during cooldown',
+    () async {
+      final repository = TestMedicationCatalogRepository();
+      final provider = _CountingInfarmedProvider();
+      final service = MedicationEnrichmentService(
+        repository: repository,
+        remoteProviders: [provider],
+        remoteLookupEnabled: () => true,
+      );
+      const hints = [
+        LookupHint(
+          normalizedCode: '1234567',
+          codeKind: MedicationCodeKind.ptReg,
+          label: 'PT_REG',
+        ),
+      ];
 
-    await service.ensureEnrichedInBackground(hints);
-    await service.ensureEnrichedInBackground(hints);
+      await service.ensureEnrichedInBackground(hints);
+      await service.ensureEnrichedInBackground(hints);
 
-    expect(provider.lookupCount, 1);
-  });
+      expect(provider.lookupCount, 1);
+    },
+  );
 
   test('remote lookup is disabled by default', () async {
     final repository = TestMedicationCatalogRepository();

@@ -58,24 +58,27 @@ void main() {
     expect(csv, contains('05601234567890'));
   });
 
-  test('custom preview falls back to product code when no catalog exists', () async {
-    final repository = InMemoryInventoryRepository();
-    final session = await repository.createSession('Prateleira B');
-    await repository.registerScan(
-      sessionId: session.id,
-      raw: '010560123456789017250101',
-    );
+  test(
+    'custom preview falls back to product code when no catalog exists',
+    () async {
+      final repository = InMemoryInventoryRepository();
+      final session = await repository.createSession('Prateleira B');
+      await repository.registerScan(
+        sessionId: session.id,
+        raw: '010560123456789017250101',
+      );
 
-    final exporter = InventoryExporter(
-      repository: repository,
-      enrichmentService: createTestEnrichmentService(),
-    );
+      final exporter = InventoryExporter(
+        repository: repository,
+        enrichmentService: createTestEnrichmentService(),
+      );
 
-    final preview = await exporter.buildCustomPreview(
-      session.id,
-      '{{nome}}|{{fonte}}|{{substancia}}',
-    );
+      final preview = await exporter.buildCustomPreview(
+        session.id,
+        '{{nome}}|{{fonte}}|{{substancia}}',
+      );
 
-    expect(preview, contains('05601234567890|Sem catálogo|'));
-  });
+      expect(preview, contains('05601234567890|Sem catálogo|'));
+    },
+  );
 }

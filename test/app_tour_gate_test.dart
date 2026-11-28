@@ -98,16 +98,16 @@ void main() {
             theme: buildAppTheme(Brightness.dark),
             home: AppTourGate(
               repository: repository,
-                exporter: InventoryExporter(
-                  repository: repository,
-                  enrichmentService: enrichmentService,
-                ),
-                backupService: createTestBackupService(
-                  settingsController: controller.settingsController,
-                ),
-                catalogImporter: createTestCatalogImporter(
-                  repository: catalogRepository,
-                ),
+              exporter: InventoryExporter(
+                repository: repository,
+                enrichmentService: enrichmentService,
+              ),
+              backupService: createTestBackupService(
+                settingsController: controller.settingsController,
+              ),
+              catalogImporter: createTestCatalogImporter(
+                repository: catalogRepository,
+              ),
               catalogRepository: catalogRepository,
               enrichmentService: enrichmentService,
             ),

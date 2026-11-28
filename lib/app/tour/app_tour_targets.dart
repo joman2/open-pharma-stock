@@ -60,8 +60,28 @@ class AppTourTargets {
         !renderObject.hasSize) {
       return null;
     }
-    final offset = renderObject.localToGlobal(Offset.zero);
-    return offset & renderObject.size;
+    Rect? visibleRect = MatrixUtils.transformRect(
+      renderObject.getTransformTo(null),
+      Offset.zero & renderObject.size,
+    );
+    RenderObject child = renderObject;
+    RenderObject? ancestor = renderObject.parent;
+    while (visibleRect != null && ancestor != null) {
+      final clip = ancestor.describeApproximatePaintClip(child);
+      if (clip != null) {
+        final globalClip = MatrixUtils.transformRect(
+          ancestor.getTransformTo(null),
+          clip,
+        );
+        visibleRect = visibleRect.intersect(globalClip);
+        if (visibleRect.isEmpty) {
+          return null;
+        }
+      }
+      child = ancestor;
+      ancestor = ancestor.parent;
+    }
+    return visibleRect;
   }
 }
 

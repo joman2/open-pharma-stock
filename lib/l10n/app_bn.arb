@@ -1,6 +1,6 @@
 {
   "@@locale": "bn",
-  "appTitle": "Open Pharma Stock",
+  "appTitle": "open-pharma-stock",
   "m000": "$_totalReads",
   "m001": "$codeType|$code",
   "m002": "$directory/$suggestedName",

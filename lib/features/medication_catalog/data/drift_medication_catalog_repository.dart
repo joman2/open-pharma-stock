@@ -278,8 +278,7 @@ class DriftMedicationCatalogRepository implements MedicationCatalogRepository {
     String normalizedCode,
     String codeKind, {
     String? providerName,
-  }
-  ) async {
+  }) async {
     final current = await getEnrichmentStatus(normalizedCode, codeKind);
     await _db
         .into(_db.medicationEnrichmentStatuses)
@@ -304,8 +303,7 @@ class DriftMedicationCatalogRepository implements MedicationCatalogRepository {
     String normalizedCode,
     String codeKind, {
     String? providerName,
-  }
-  ) async {
+  }) async {
     final current = await getEnrichmentStatus(normalizedCode, codeKind);
     await _db
         .into(_db.medicationEnrichmentStatuses)

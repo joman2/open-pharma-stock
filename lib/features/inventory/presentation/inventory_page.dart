@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show lerpDouble;
 
@@ -21,7 +20,9 @@ import '../../../app/tour/app_tour_state.dart';
 import '../../../app/tour/app_tour_targets.dart';
 import '../../../core/gs1/scan_normalizer.dart';
 import '../../../core/sound/sound_player.dart';
+import '../../../export/file_profile.dart';
 import '../../../export/inventory_exporter.dart';
+import '../../../export/inventory_export_file_store.dart';
 import '../../../scanner/mobile_scanner_engine.dart';
 import '../../../scanner/scanner_engine.dart';
 import '../../../l10n/localized_text.dart';
@@ -32,15 +33,16 @@ import '../../medication_catalog/domain/medication_enrichment_service.dart';
 import '../../medication_catalog/domain/models.dart';
 import '../domain/inventory_repository.dart';
 import '../domain/models.dart';
+import 'file_profile_editor.dart';
 import 'product_detail_page.dart';
 
 enum InventoryTab { products, recentReads }
 
 enum InventoryQuickFilter { all, expiring, unresolved }
 
-enum ExportFormat { csv, json, txt }
+enum ExportFormat { csv, json, txt, sifarma }
 
-enum ExportMode { standard, custom }
+enum ExportMode { standard, custom, profile }
 
 enum ScannerVisualState { searching, detected, reading, read, paused, error }
 
@@ -89,6 +91,7 @@ class _InventoryPageState extends State<InventoryPage>
   bool _isSearching = false;
   bool _pausedByLifecycle = false;
   bool _startingScanner = false;
+  double _scannerDrawerExtent = 0.45;
 
   late ScanMode _scanMode;
   late ScannerEngine _engine;
@@ -107,12 +110,15 @@ class _InventoryPageState extends State<InventoryPage>
   _TrackedBarcodeLock? _trackedBarcodeLock;
   late final ValueNotifier<_ScannerOverlayViewState> _scannerOverlay;
   Timer? _scannerStatusResetTimer;
+  Timer? _drawerPersistTimer;
   VoidCallback? _cameraControllerListener;
   DateTime? _lastOverlayMetricAt;
   DateTime? _scannerStatusHoldUntil;
   int _overlayUpdateCount = 0;
 
-  static const Duration _scannerStartTimeout = Duration(milliseconds: 1200);
+  static const Duration _scannerStartTimeout = kIsWeb
+      ? Duration(seconds: 30)
+      : Duration(milliseconds: 1200);
   static const int _trackingMissFramesToDrop = 3;
   static const Duration _trackingLostTimeout = Duration(milliseconds: 260);
   static const double _trackedRectDeltaThreshold = 0.5;
@@ -164,6 +170,9 @@ class _InventoryPageState extends State<InventoryPage>
         widget.scannerEngine ??
         MobileScannerEngine(
           mode: _scanMode,
+          barcodeRepeatInterval: Duration(
+            seconds: _settings?.value.barcodeRepeatIntervalSeconds ?? 5,
+          ),
           enableFallbackDecoder: _enableFallbackDecoder,
           debugReturnImage: _debugReturnImage,
         );
@@ -352,6 +361,7 @@ class _InventoryPageState extends State<InventoryPage>
     _unregisterQaActions();
     _unregisterTourActions();
     _scannerStatusResetTimer?.cancel();
+    _drawerPersistTimer?.cancel();
     _cameraControllerListener?.call();
     _subscription?.cancel();
     unawaited(_engine.stop());
@@ -365,11 +375,13 @@ class _InventoryPageState extends State<InventoryPage>
   }
 
   Future<void> _applyInitialSettings(AppSettingsState settings) async {
-    if (_scanMode != settings.preferredScanMode) {
-      await _changeScanMode(
-        settings.preferredScanMode,
-        persistPreference: false,
+    if (_engine is MobileScannerEngine) {
+      (_engine as MobileScannerEngine).setBarcodeRepeatInterval(
+        Duration(seconds: settings.barcodeRepeatIntervalSeconds),
       );
+    }
+    if (mounted) {
+      setState(() => _scannerDrawerExtent = settings.scannerDrawerExtent);
     }
     if (settings.openScannerOnSessionEntry) {
       await _openScanner();
@@ -469,6 +481,12 @@ class _InventoryPageState extends State<InventoryPage>
       if (!mounted || _items.isEmpty) {
         return;
       }
+      if (_scannerOpen) {
+        await _closeScanner();
+      }
+      if (!mounted) {
+        return;
+      }
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => ProductDetailPage(
@@ -521,6 +539,8 @@ class _InventoryPageState extends State<InventoryPage>
   }
 
   Future<void> _showReadsTab() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await _closeScanner();
     if (!mounted) {
       return;
     }
@@ -659,6 +679,7 @@ class _InventoryPageState extends State<InventoryPage>
     await _refreshResolutions(triggerBackground: false);
   }
 
+  // ignore: unused_element
   Future<void> _changeScanMode(
     ScanMode mode, {
     bool persistPreference = true,
@@ -682,6 +703,9 @@ class _InventoryPageState extends State<InventoryPage>
 
       _engine = MobileScannerEngine(
         mode: mode,
+        barcodeRepeatInterval: Duration(
+          seconds: _settings?.value.barcodeRepeatIntervalSeconds ?? 5,
+        ),
         enableFallbackDecoder: _enableFallbackDecoder,
         debugReturnImage: _debugReturnImage,
       );
@@ -726,20 +750,40 @@ class _InventoryPageState extends State<InventoryPage>
     _isRegistering = true;
 
     try {
-      final quantity = await _resolveRequestedQuantity(result);
-      if (quantity == null) {
+      final acceptedEvents = <ScanEvent>[];
+      final normalized = normalizeScan(result.raw, formatHint: result.format);
+      final isDataMatrix = result.format == 'DATA_MATRIX';
+      final existingQuantity = _items
+          .where(
+            (item) =>
+                item.productCode == normalized.productCode &&
+                item.codeType == normalized.codeType,
+          )
+          .fold<int>(0, (total, item) => total + item.qty);
+      var requestedTotal = existingQuantity + 1;
+      if (!isDataMatrix && existingQuantity > 0) {
+        final selectedTotal = await _resolveRepeatedBarcodeTotal(
+          result.raw,
+          existingQuantity,
+        );
+        if (selectedTotal == null) {
+          return;
+        }
+        requestedTotal = selectedTotal;
+      }
+      final additions = isDataMatrix
+          ? 1
+          : (requestedTotal - existingQuantity).clamp(0, 999);
+      if (additions == 0) {
         _setScannerVisualState(
           ScannerVisualState.searching,
           title: 'A procurar',
-          feedback: '',
+          feedback: 'Quantidade mantida.',
         );
         return;
       }
-
-      final acceptedEvents = <ScanEvent>[];
       var duplicateSerial = false;
-
-      for (var index = 0; index < quantity; index += 1) {
+      for (var index = 0; index < additions; index += 1) {
         final outcome = await widget.repository.registerScan(
           sessionId: widget.session.id,
           raw: result.raw,
@@ -768,7 +812,7 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
 
-      if (acceptedEvents.isEmpty) {
+      if (acceptedEvents.isEmpty && !duplicateSerial) {
         await _reloadInventoryData();
         _setScannerVisualState(
           ScannerVisualState.error,
@@ -861,12 +905,8 @@ class _InventoryPageState extends State<InventoryPage>
       );
   }
 
-  String get _modeHelperLabel => _scanMode == ScanMode.dataMatrix
-      ? 'Aponte para o Data Matrix dentro da moldura.'
-      : 'Aponte para o código de barras dentro da moldura.';
-
-  bool get _shouldPromptBarcodeQuantity =>
-      _scanMode == ScanMode.barcodes && _session.barcodeQuantityPromptEnabled;
+  String get _modeHelperLabel =>
+      'Aponte para o Data Matrix ou código de barras dentro da área visível.';
 
   Future<bool> _startScannerEngine() async {
     await _engine.start();
@@ -924,15 +964,14 @@ class _InventoryPageState extends State<InventoryPage>
     }
   }
 
-  Future<int?> _resolveRequestedQuantity(ScanResult result) async {
-    if (!_shouldPromptBarcodeQuantity) {
-      return 1;
-    }
+  Future<int?> _resolveRepeatedBarcodeTotal(String raw, int currentQuantity) {
     return showModalBottomSheet<int>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
+      isDismissible: true,
       builder: (context) => _BarcodeQuantitySheet(
-        code: result.raw,
+        code: raw,
+        currentQuantity: currentQuantity,
         onConfirm: (value) => Navigator.of(context).pop(value),
       ),
     );
@@ -1232,6 +1271,25 @@ class _InventoryPageState extends State<InventoryPage>
           onPreferredFormatChanged: (format) async {
             await _settings?.setExportPreference(_mapExportFormat(format));
           },
+          sifarmaProfile:
+              _settings?.value.sifarmaProfile ?? FileProfile.sifarma,
+          onSifarmaProfileChanged: (profile) async {
+            await _settings?.setSifarmaProfile(profile);
+          },
+          fileProfiles:
+              _settings?.value.fileProfiles ?? FileProfile.defaultProfiles,
+          selectedFileProfileId:
+              _settings?.value.selectedFileProfile.id ??
+              FileProfile.defaultProfiles.first.id,
+          onFileProfileSaved: (profile) async {
+            await _settings?.saveFileProfile(profile);
+          },
+          onFileProfileDeleted: (id) async {
+            await _settings?.deleteFileProfile(id);
+          },
+          onFileProfileSelected: (id) async {
+            await _settings?.selectFileProfile(id);
+          },
         ),
       ),
     );
@@ -1251,6 +1309,13 @@ class _InventoryPageState extends State<InventoryPage>
     if (mode == ExportMode.custom) {
       return widget.exporter.buildCustomPreview(widget.session.id, template);
     }
+    if (mode == ExportMode.profile) {
+      return widget.exporter.exportFixedWidth(
+        widget.session.id,
+        _settings?.value.selectedFileProfile ??
+            FileProfile.defaultProfiles.first,
+      );
+    }
     switch (format) {
       case ExportFormat.csv:
         return widget.exporter.exportCsv(widget.session.id);
@@ -1258,6 +1323,11 @@ class _InventoryPageState extends State<InventoryPage>
         return widget.exporter.exportJson(widget.session.id);
       case ExportFormat.txt:
         return widget.exporter.exportTxt(widget.session.id);
+      case ExportFormat.sifarma:
+        return widget.exporter.exportFixedWidth(
+          widget.session.id,
+          _settings?.value.sifarmaProfile ?? FileProfile.sifarma,
+        );
     }
   }
 
@@ -1267,18 +1337,30 @@ class _InventoryPageState extends State<InventoryPage>
     String template,
   ) async {
     final content = await _buildExportPreview(format, mode, template);
-    final extension = switch (format) {
-      ExportFormat.csv => 'csv',
-      ExportFormat.json => 'json',
-      ExportFormat.txt => 'txt',
-    };
+    final profileExtension = mode == ExportMode.profile
+        ? _settings?.value.selectedFileProfile.extension
+        : null;
+    final extension =
+        profileExtension ??
+        switch (format) {
+          ExportFormat.csv => 'csv',
+          ExportFormat.json => 'json',
+          ExportFormat.txt || ExportFormat.sifarma => 'txt',
+        };
+    final prefix = format == ExportFormat.sifarma || mode == ExportMode.profile
+        ? 'contagem'
+        : 'inventario';
     final location = await getSaveLocation(
-      suggestedName: 'inventario_${widget.session.name}.$extension',
+      suggestedName: '${prefix}_${widget.session.name}.$extension',
     );
     if (location == null) {
       return;
     }
-    await File(location.path).writeAsString(content);
+    await createInventoryExportFileStore().save(
+      location.path,
+      content,
+      extension == 'csv' ? 'text/csv' : 'text/plain',
+    );
   }
 
   ExportFormat _mapExportPreference(ExportPreference preference) {
@@ -1289,6 +1371,8 @@ class _InventoryPageState extends State<InventoryPage>
         return ExportFormat.json;
       case ExportPreference.txt:
         return ExportFormat.txt;
+      case ExportPreference.sifarma:
+        return ExportFormat.sifarma;
     }
   }
 
@@ -1300,6 +1384,8 @@ class _InventoryPageState extends State<InventoryPage>
         return ExportPreference.json;
       case ExportFormat.txt:
         return ExportPreference.txt;
+      case ExportFormat.sifarma:
+        return ExportPreference.sifarma;
     }
   }
 
@@ -1467,15 +1553,14 @@ class _InventoryPageState extends State<InventoryPage>
     if (textureSize == Size.zero) {
       return null;
     }
-    final fitted = applyBoxFit(BoxFit.cover, textureSize, previewSize);
-    final destination = Alignment.center.inscribe(
-      fitted.destination,
-      Offset.zero & previewSize,
+    final coverScale = max(
+      previewSize.width / textureSize.width,
+      previewSize.height / textureSize.height,
     );
-    final scaleX = destination.width / textureSize.width;
-    final scaleY = destination.height / textureSize.height;
-    final dx = destination.left;
-    final dy = destination.top;
+    final scaleX = coverScale;
+    final scaleY = coverScale;
+    final dx = (previewSize.width - textureSize.width * coverScale) / 2;
+    final dy = (previewSize.height - textureSize.height * coverScale) / 2;
     Rect? cornersRect;
     if (trackedCorners.length >= 4) {
       final mapped = trackedCorners
@@ -1507,49 +1592,24 @@ class _InventoryPageState extends State<InventoryPage>
         dy + (trackedRect.bottom * scaleY),
       );
     }
-    final anchorRect = nativeRect ?? cornersRect;
+    final anchorRect = cornersRect ?? nativeRect;
     if (anchorRect == null || anchorRect.width <= 0 || anchorRect.height <= 0) {
       return null;
     }
-    final sizeRect = _mapBarcodeSizeRect(
-      barcode: barcode,
-      scaleX: scaleX,
-      scaleY: scaleY,
-      center: anchorRect.center,
-    );
-    final widthCandidates = <double>[
-      if (cornersRect != null) cornersRect.width,
-      if (nativeRect != null) nativeRect.width,
-      if (sizeRect != null) sizeRect.width,
-    ];
-    final heightCandidates = <double>[
-      if (cornersRect != null) cornersRect.height,
-      if (nativeRect != null) nativeRect.height,
-      if (sizeRect != null) sizeRect.height,
-    ];
-    if (widthCandidates.isEmpty || heightCandidates.isEmpty) {
-      return null;
-    }
-    final width = widthCandidates.fold<double>(0, max);
-    final height = heightCandidates.fold<double>(0, max);
-    var rect = _scanMode == ScanMode.dataMatrix
-        ? _squareTrackedRect(
+    // Linear decoders may expose only the scan line, not the bar height.
+    // Give that line a compact visual target instead of a full-preview frame.
+    final framed =
+        barcode.format != BarcodeFormat.dataMatrix && anchorRect.height < 12
+        ? Rect.fromCenter(
             center: anchorRect.center,
-            widths: widthCandidates,
-            heights: heightCandidates,
+            width: anchorRect.width + 12,
+            height: (anchorRect.width * 0.35).clamp(28.0, 88.0),
           )
-        : Rect.fromCenter(
-            center: anchorRect.center,
-            width: width,
-            height: height,
-          );
-    if (rect.width <= 0 || rect.height <= 0) {
-      return null;
-    }
-    rect = _expandTrackedRect(rect);
-    return rect.intersect(Offset.zero & previewSize);
+        : anchorRect.inflate(5);
+    return framed.intersect(Offset.zero & previewSize);
   }
 
+  // ignore: unused_element
   Rect? _mapBarcodeSizeRect({
     required Barcode barcode,
     required double scaleX,
@@ -1567,6 +1627,7 @@ class _InventoryPageState extends State<InventoryPage>
     return Rect.fromCenter(center: center, width: width, height: height);
   }
 
+  // ignore: unused_element
   Rect _expandTrackedRect(Rect rect) {
     final horizontalPadding = _scanMode == ScanMode.dataMatrix
         ? (rect.width * 0.03).clamp(3.0, 8.0)
@@ -1586,6 +1647,7 @@ class _InventoryPageState extends State<InventoryPage>
     return expanded;
   }
 
+  // ignore: unused_element
   Rect _squareTrackedRect({
     required Offset center,
     required List<double> widths,
@@ -1760,6 +1822,7 @@ class _InventoryPageState extends State<InventoryPage>
     _scannerOverlay.value = next;
   }
 
+  // ignore: unused_element
   double _cameraPreviewHeight(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
     return (width * 0.64).clamp(208.0, 268.0);
@@ -1822,16 +1885,8 @@ class _InventoryPageState extends State<InventoryPage>
   }
 
   Rect _scanWindowForMode(Size layoutSize) {
-    if (_scanMode == ScanMode.dataMatrix) {
-      final size = layoutSize.shortestSide * 0.74;
-      return Rect.fromCenter(
-        center: layoutSize.center(Offset.zero),
-        width: size,
-        height: size,
-      );
-    }
-    final width = layoutSize.width * 0.92;
-    final height = width * 0.46;
+    final width = layoutSize.width * 0.9;
+    final height = min(layoutSize.height * 0.72, width * 0.7);
     return Rect.fromCenter(
       center: layoutSize.center(Offset.zero),
       width: width,
@@ -1929,12 +1984,18 @@ class _InventoryPageState extends State<InventoryPage>
         children: items.map((item) {
           final summary = statsByCode[item.productCode];
           return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(bottom: 6),
             child: _ProductCard(
               item: item,
               summary: summary,
               resolution: _resolutionForCode(item.productCode, item.codeType),
               onTap: () async {
+                if (_scannerOpen) {
+                  await _closeScanner();
+                }
+                if (!mounted) {
+                  return;
+                }
                 await Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => ProductDetailPage(
@@ -1971,7 +2032,7 @@ class _InventoryPageState extends State<InventoryPage>
       child: Column(
         children: events.map((event) {
           return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(bottom: 6),
             child: _ReadCard(
               event: event,
               resolution: _resolutionForCode(event.productCode, event.codeType),
@@ -2011,171 +2072,238 @@ class _InventoryPageState extends State<InventoryPage>
   Widget build(BuildContext context) {
     _tourController?.markPageVisible(AppTourPage.inventory);
     return Scaffold(
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () async {
-            await _reloadInventoryData();
-          },
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              context.s(18),
-              context.s(14),
-              context.s(18),
-              context.s(132),
-            ),
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.arrow_back),
-                  ),
-                  SizedBox(width: context.s(8)),
-                  Expanded(
-                    child: _isSearching
-                        ? TourTargetAnchor(
-                            targetId: AppTourTargetId.inventorySearchField,
-                            child: TextField(
-                              controller: _searchController,
-                              autofocus: true,
-                              decoration: InputDecoration(
-                                hintText: context.tr('Filtrar produtos...'),
-                                prefixIcon: Icon(Icons.search),
-                              ),
-                            ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                widget.session.name,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              SizedBox(height: context.s(3)),
-                              Text(
-                                'A contar...',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                            ],
-                          ),
-                  ),
-                  SizedBox(width: context.s(8)),
-                  TourTargetAnchor(
-                    targetId: AppTourTargetId.inventorySearchButton,
-                    child: SizedBox.square(
-                      dimension: context.s(48),
-                      child: IconButton(
-                        tooltip: context.tr('Pesquisar'),
-                        onPressed: _toggleSearch,
-                        icon: Icon(_isSearching ? Icons.close : Icons.search),
-                      ),
-                    ),
-                  ),
-                  TourTargetAnchor(
-                    targetId: AppTourTargetId.inventoryExportButton,
-                    child: SizedBox.square(
-                      dimension: context.s(48),
-                      child: IconButton(
-                        tooltip: context.tr('Exportar dados'),
-                        onPressed: _isExporting ? null : _openExportFlow,
-                        icon: const Icon(Icons.file_download_outlined),
-                      ),
-                    ),
-                  ),
-                  TourTargetAnchor(
-                    targetId: AppTourTargetId.inventoryMenuButton,
-                    child: PopupMenuButton<String>(
-                      onSelected: (value) {
-                        if (value == 'session_settings') {
-                          _openSessionSettingsSheet();
-                        } else if (value == 'delete_session') {
-                          _confirmDeleteSession();
-                        }
-                      },
-                      itemBuilder: (context) => const [
-                        PopupMenuItem(
-                          value: 'session_settings',
-                          child: Text('Definições da sessão'),
-                        ),
-                        PopupMenuItem(
-                          value: 'delete_session',
-                          child: Text('Apagar sessão'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+      body: _scannerOpen
+          ? TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) => Opacity(
+                opacity: value,
+                child: Transform.translate(
+                  offset: Offset(0, (1 - value) * 20),
+                  child: child,
+                ),
               ),
-              SizedBox(height: context.s(12)),
-              _buildFeedbackPanel(),
-              if (_scannerOpen) ...[
-                SizedBox(height: context.s(14)),
-                Card(
-                  color: Colors.black,
-                  child: Padding(
-                    padding: EdgeInsets.all(context.s(12)),
-                    child: Column(
-                      children: [
-                        SizedBox(
-                          height: _cameraPreviewHeight(context),
-                          child: _buildCameraPreview(),
+              child: _buildScannerDrawerBody(),
+            )
+          : _buildInventoryList(),
+      floatingActionButton: TourTargetAnchor(
+        targetId: AppTourTargetId.inventoryScannerFab,
+        child: FloatingActionButton.extended(
+          onPressed: _toggleScanner,
+          icon: Icon(_scannerOpen ? Icons.close : Icons.center_focus_strong),
+          label: Text(_scannerOpen ? 'Fechar leitor' : 'Abrir leitor'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInventoryList({ScrollController? controller}) {
+    return SafeArea(
+      child: RefreshIndicator(
+        onRefresh: () async {
+          await _reloadInventoryData();
+        },
+        child: ListView(
+          controller: controller,
+          padding: EdgeInsets.fromLTRB(
+            context.s(18),
+            context.s(14),
+            context.s(18),
+            context.s(132),
+          ),
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.arrow_back),
+                ),
+                SizedBox(width: context.s(8)),
+                Expanded(
+                  child: _isSearching
+                      ? TourTargetAnchor(
+                          targetId: AppTourTargetId.inventorySearchField,
+                          child: TextField(
+                            controller: _searchController,
+                            autofocus: true,
+                            decoration: InputDecoration(
+                              hintText: context.tr('Filtrar produtos...'),
+                              prefixIcon: Icon(Icons.search),
+                            ),
+                          ),
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.session.name,
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            SizedBox(height: context.s(3)),
+                            Text(
+                              'A contar...',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ],
                         ),
-                        ValueListenableBuilder<_ScannerOverlayViewState>(
-                          valueListenable: _scannerOverlay,
-                          builder: (context, overlay, child) {
-                            return Column(
-                              children: [
-                                SizedBox(height: context.s(8)),
-                                _ScannerStatusHint(
-                                  feedbackText: overlay.feedbackText,
-                                  hintText: overlay.modeHint,
-                                  visualState: overlay.visualState,
-                                ),
-                                SizedBox(height: context.s(10)),
-                                _ScannerModeControlsBar(
-                                  scanMode: _scanMode,
-                                  onModeChanged: _changeScanMode,
-                                  torchButton: TourTargetAnchor(
-                                    targetId: AppTourTargetId
-                                        .inventoryScannerTorchButton,
-                                    child: _TorchButton(
-                                      controller: _cameraController,
-                                      scannerOpen: _scannerOpen,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                      ],
+                ),
+                SizedBox(width: context.s(8)),
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.inventorySearchButton,
+                  child: SizedBox.square(
+                    dimension: context.s(48),
+                    child: IconButton(
+                      tooltip: context.tr('Pesquisar'),
+                      onPressed: _toggleSearch,
+                      icon: Icon(_isSearching ? Icons.close : Icons.search),
                     ),
                   ),
                 ),
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.inventoryExportButton,
+                  child: SizedBox.square(
+                    dimension: context.s(48),
+                    child: IconButton(
+                      tooltip: context.tr('Exportar dados'),
+                      onPressed: _isExporting ? null : _openExportFlow,
+                      icon: const Icon(Icons.file_download_outlined),
+                    ),
+                  ),
+                ),
+                TourTargetAnchor(
+                  targetId: AppTourTargetId.inventoryMenuButton,
+                  child: PopupMenuButton<String>(
+                    onSelected: (value) {
+                      if (value == 'session_settings') {
+                        _openSessionSettingsSheet();
+                      } else if (value == 'delete_session') {
+                        _confirmDeleteSession();
+                      }
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: 'session_settings',
+                        child: Text('Definições da sessão'),
+                      ),
+                      PopupMenuItem(
+                        value: 'delete_session',
+                        child: Text('Apagar sessão'),
+                      ),
+                    ],
+                  ),
+                ),
               ],
-              SizedBox(height: context.s(14)),
-              _buildSummaryStrip(),
-              SizedBox(height: context.s(16)),
-              _buildFilterChips(),
-              SizedBox(height: context.s(14)),
-              _buildModeTabs(),
-              SizedBox(height: context.s(18)),
-              if (_activeTab == InventoryTab.products)
-                _buildProductsTab()
-              else
-                _buildRecentReadsTab(),
-            ],
-          ),
+            ),
+            SizedBox(height: context.s(12)),
+            _buildFeedbackPanel(),
+            SizedBox(height: context.s(14)),
+            _buildSummaryStrip(),
+            SizedBox(height: context.s(16)),
+            _buildFilterChips(),
+            SizedBox(height: context.s(14)),
+            _buildModeTabs(),
+            SizedBox(height: context.s(18)),
+            if (_activeTab == InventoryTab.products)
+              _buildProductsTab()
+            else
+              _buildRecentReadsTab(),
+          ],
         ),
       ),
-      floatingActionButton: TourTargetAnchor(
-        targetId: AppTourTargetId.inventoryScannerFab,
-        child: FloatingActionButton(
-          onPressed: _toggleScanner,
-          child: Icon(_scannerOpen ? Icons.close : Icons.center_focus_strong),
-        ),
-      ),
+    );
+  }
+
+  Widget _buildScannerDrawerBody() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final extent = _scannerDrawerExtent.clamp(0.18, 0.82);
+        final cameraHeight = constraints.maxHeight * (1 - extent);
+        return Stack(
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: cameraHeight,
+              child: ColoredBox(
+                color: Colors.black,
+                child: _buildCameraPreview(),
+              ),
+            ),
+            Positioned(
+              top: 12,
+              right: 12,
+              child: TourTargetAnchor(
+                targetId: AppTourTargetId.inventoryScannerTorchButton,
+                child: _TorchButton(
+                  controller: _cameraController,
+                  scannerOpen: _scannerOpen,
+                ),
+              ),
+            ),
+            NotificationListener<DraggableScrollableNotification>(
+              onNotification: (notification) {
+                final next = notification.extent.clamp(0.18, 0.82);
+                if ((next - _scannerDrawerExtent).abs() > 0.001) {
+                  setState(() => _scannerDrawerExtent = next);
+                  _drawerPersistTimer?.cancel();
+                  _drawerPersistTimer = Timer(
+                    const Duration(milliseconds: 400),
+                    () {
+                      unawaited(_settings?.setScannerDrawerExtent(next));
+                    },
+                  );
+                }
+                return false;
+              },
+              child: DraggableScrollableSheet(
+                initialChildSize: extent,
+                minChildSize: 0.18,
+                maxChildSize: 0.82,
+                snap: true,
+                snapSizes: const [0.18, 0.45, 0.82],
+                builder: (context, scrollController) => Material(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(24),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    children: [
+                      _buildInventoryList(controller: scrollController),
+                      const Positioned(
+                        top: 8,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: SizedBox(
+                              width: 38,
+                              height: 4,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: AppPalette.textMuted,
+                                  borderRadius: BorderRadius.all(
+                                    Radius.circular(99),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -2192,8 +2320,22 @@ class ExportFlowPage extends StatefulWidget {
     required this.onSave,
     required this.onTemplateSaved,
     required this.onPreferredFormatChanged,
+    this.sifarmaProfile = FileProfile.sifarma,
+    this.onSifarmaProfileChanged,
+    this.fileProfiles = FileProfile.defaultProfiles,
+    this.selectedFileProfileId = 'qtd3-cod13',
+    this.onFileProfileSaved,
+    this.onFileProfileDeleted,
+    this.onFileProfileSelected,
   });
 
+  final FileProfile sifarmaProfile;
+  final Future<void> Function(FileProfile profile)? onSifarmaProfileChanged;
+  final List<FileProfile> fileProfiles;
+  final String selectedFileProfileId;
+  final Future<void> Function(FileProfile profile)? onFileProfileSaved;
+  final Future<void> Function(String id)? onFileProfileDeleted;
+  final Future<void> Function(String id)? onFileProfileSelected;
   final String sessionName;
   final int itemCount;
   final ExportFormat initialFormat;
@@ -2222,6 +2364,9 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
   late ExportFormat _format;
   late ExportMode _mode;
   late TextEditingController _templateController;
+  late List<FileProfile> _profiles;
+  late FileProfile _sifarma;
+  late String _profileId;
   String _preview = '...';
   bool _isLoading = true;
 
@@ -2241,6 +2386,9 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     _format = widget.initialFormat;
     _mode = widget.initialMode;
     _templateController = TextEditingController(text: widget.initialTemplate);
+    _profiles = [...widget.fileProfiles];
+    _sifarma = widget.sifarmaProfile;
+    _profileId = widget.selectedFileProfileId;
     _templateController.addListener(_refreshPreview);
     _refreshPreview();
   }
@@ -2306,6 +2454,146 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     );
   }
 
+  Future<void> _selectProfile(String id) async {
+    setState(() => _profileId = id);
+    await widget.onFileProfileSelected?.call(id);
+    await _refreshPreview();
+  }
+
+  Future<void> _editProfile(FileProfile? existing) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final result = await showModalBottomSheet<FileProfileEditResult>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      enableDrag: true,
+      builder: (_) => FileProfileEditor(
+        profile:
+            existing ??
+            FileProfile(
+              id: 'perfil-${DateTime.now().millisecondsSinceEpoch}',
+              name: 'Novo perfil',
+            ),
+        canDelete: existing != null && _profiles.length > 1,
+      ),
+    );
+    if (result == null || !mounted) return;
+    if (result.deleted) {
+      await widget.onFileProfileDeleted?.call(result.profile.id);
+      setState(() {
+        _profiles.removeWhere((p) => p.id == result.profile.id);
+        if (_profiles.isEmpty) _profiles.addAll(FileProfile.defaultProfiles);
+        if (_profileId == result.profile.id) _profileId = _profiles.first.id;
+      });
+    } else {
+      await widget.onFileProfileSaved?.call(result.profile);
+      setState(() {
+        final index = _profiles.indexWhere((p) => p.id == result.profile.id);
+        if (index >= 0) {
+          _profiles[index] = result.profile;
+        } else {
+          _profiles.add(result.profile);
+        }
+        _profileId = result.profile.id;
+      });
+    }
+    await _refreshPreview();
+  }
+
+  Future<void> _setSifarma(FileProfile profile) async {
+    setState(() => _sifarma = profile);
+    await widget.onSifarmaProfileChanged?.call(profile);
+    await _refreshPreview();
+  }
+
+  Widget _buildSifarmaSection(BuildContext context) {
+    final example = InventoryExporter.formatFixedWidth([
+      (code: '5601234567890', quantity: 2),
+    ], _sifarma).trimRight();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(height: context.s(24)),
+        Text(
+          'SIFARMA · DÍGITOS OBRIGATÓRIOS',
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        SizedBox(height: context.s(10)),
+        DigitsStepper(
+          label: 'Dígitos do código',
+          value: _sifarma.codeDigits,
+          max: FileProfile.maxCodeDigits,
+          onChanged: (v) => _setSifarma(_sifarma.copyWith(codeDigits: v)),
+        ),
+        SizedBox(height: context.s(8)),
+        DigitsStepper(
+          label: 'Dígitos da quantidade',
+          value: _sifarma.quantityDigits,
+          max: FileProfile.maxQuantityDigits,
+          onChanged: (v) => _setSifarma(_sifarma.copyWith(quantityDigits: v)),
+        ),
+        SizedBox(height: context.s(10)),
+        Text(
+          'Exemplo (2 embalagens de 5601234567890):',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        SizedBox(height: context.s(4)),
+        SelectableText(
+          example,
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+            fontFamily: 'monospace',
+            color: context.palette.success,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProfileSection(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(height: context.s(24)),
+        Text(
+          'PERFIL DO FICHEIRO',
+          style: Theme.of(context).textTheme.labelMedium,
+        ),
+        SizedBox(height: context.s(10)),
+        for (final profile in _profiles)
+          Card(
+            color: profile.id == _profileId
+                ? context.palette.accent.withValues(alpha: 0.16)
+                : null,
+            child: ListTile(
+              onTap: () => _selectProfile(profile.id),
+              leading: Icon(
+                profile.id == _profileId
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: context.palette.accent,
+              ),
+              title: Text(profile.name),
+              subtitle: Text(profile.layoutLabel),
+              trailing: IconButton(
+                tooltip: 'Editar perfil',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => _editProfile(profile),
+              ),
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _editProfile(null),
+            icon: const Icon(Icons.add),
+            label: const Text('Novo perfil'),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final previewStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -2315,6 +2603,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     return Scaffold(
       body: SafeArea(
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: EdgeInsets.fromLTRB(
             context.s(18),
             context.s(14),
@@ -2406,6 +2695,22 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                       ),
                     ],
                   ),
+                  SizedBox(height: context.s(10)),
+                  SizedBox(
+                    width: double.infinity,
+                    child: _ExportFormatButton(
+                      label: 'Terminal portátil · Sifarma (TXT)',
+                      icon: Icons.local_pharmacy_outlined,
+                      selected: _format == ExportFormat.sifarma,
+                      onTap: () {
+                        setState(() {
+                          _format = ExportFormat.sifarma;
+                          _mode = ExportMode.standard;
+                        });
+                        _refreshPreview();
+                      },
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -2448,11 +2753,28 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                           },
                         ),
                       ),
+                      SizedBox(width: context.s(10)),
+                      Expanded(
+                        child: _SegmentButton(
+                          label: 'Perfil',
+                          selected: _mode == ExportMode.profile,
+                          onTap: () {
+                            setState(() {
+                              _mode = ExportMode.profile;
+                              _format = ExportFormat.txt;
+                            });
+                            _refreshPreview();
+                          },
+                        ),
+                      ),
                     ],
                   ),
                 ],
               ),
             ),
+            if (_format == ExportFormat.sifarma) _buildSifarmaSection(context),
+            if (_mode == ExportMode.profile && _format != ExportFormat.sifarma)
+              _buildProfileSection(context),
             if (_mode == ExportMode.custom) ...[
               SizedBox(height: context.s(24)),
               Text(
@@ -2572,10 +2894,10 @@ class _ProductCard extends StatelessWidget {
     ].whereType<String>().where((value) => value.isNotEmpty).join(' • ');
     return Card(
       child: InkWell(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
               Expanded(
@@ -2587,7 +2909,7 @@ class _ProductCard extends StatelessWidget {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     if (subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Text(
                         subtitle,
                         maxLines: 2,
@@ -2595,10 +2917,10 @@ class _ProductCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
                         _MetaPill(label: _sourceLabel(resolution)),
                         _MetaPill(
@@ -2620,10 +2942,12 @@ class _ProductCard extends StatelessWidget {
                       ],
                     ),
                     if (expiry != null) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 6),
                       Text(
                         context.trFormat(r'Validade $expiry', {
-                          'expiry': expiry,
+                          'expiry': MaterialLocalizations.of(
+                            context,
+                          ).formatCompactDate(expiry),
                         }),
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: context.palette.warningText,
@@ -2645,6 +2969,8 @@ class _ProductCard extends StatelessWidget {
     switch (resolution?.preferredSourceName) {
       case MedicationSource.csvManual:
         return 'CSV';
+      case MedicationSource.photoConfirmed:
+        return 'Identificação confirmada';
       case MedicationSource.infarmed:
         return 'INFARMED';
       case MedicationSource.ema:
@@ -2689,7 +3015,7 @@ class _ReadCard extends StatelessWidget {
     ];
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
             Container(
@@ -2903,7 +3229,10 @@ class _TorchButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = this.controller;
     if (controller == null) {
-      return const _TorchToggleChip(enabled: false, isOn: false, onTap: null);
+      return const Tooltip(
+        message: 'Flash indisponível neste dispositivo',
+        child: _TorchToggleChip(enabled: false, isOn: false, onTap: null),
+      );
     }
     return ValueListenableBuilder<MobileScannerState>(
       valueListenable: controller,
@@ -2911,11 +3240,17 @@ class _TorchButton extends StatelessWidget {
         final torchState = state.torchState;
         final canToggle = scannerOpen && torchState != TorchState.unavailable;
         final isOn = torchState == TorchState.on;
-        return _TorchToggleChip(
+        final chip = _TorchToggleChip(
           enabled: canToggle,
           isOn: isOn,
           onTap: canToggle ? () => controller.toggleTorch() : null,
         );
+        return canToggle
+            ? chip
+            : Tooltip(
+                message: 'Flash indisponível neste dispositivo',
+                child: chip,
+              );
       },
     );
   }
@@ -3018,8 +3353,7 @@ class _ScannerOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final highlightRect = trackedRect ?? scanWindow;
-    final borderRadius = _trackedBorderRadius(highlightRect);
+    final highlightRect = trackedRect;
     final accent = switch (visualState) {
       ScannerVisualState.searching => Colors.white,
       ScannerVisualState.detected => const Color(0xFF8BD7FF),
@@ -3047,15 +3381,24 @@ class _ScannerOverlay extends StatelessWidget {
               ),
             ),
           ),
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _ScannerOverlayPainter(
-                rect: highlightRect,
-                accent: accent,
-                borderRadius: borderRadius,
+          if (highlightRect != null)
+            Positioned.fill(
+              child: TweenAnimationBuilder<Rect?>(
+                tween: RectTween(end: highlightRect),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 110),
+                curve: Curves.easeOutCubic,
+                builder: (context, rect, child) => CustomPaint(
+                  painter: _ScannerOverlayPainter(
+                    rect: rect ?? highlightRect,
+                    accent: accent,
+                    borderRadius: _trackedBorderRadius(highlightRect),
+                    tracked: true,
+                  ),
+                ),
               ),
             ),
-          ),
           Positioned(
             left: 4,
             right: 4,
@@ -3093,6 +3436,7 @@ class _ScannerOverlay extends StatelessWidget {
   }
 }
 
+// ignore: unused_element
 class _ScannerModeControlsBar extends StatelessWidget {
   const _ScannerModeControlsBar({
     required this.scanMode,
@@ -3152,6 +3496,7 @@ class _ScannerModeControlsBar extends StatelessWidget {
   }
 }
 
+// ignore: unused_element
 class _ScannerStatusHint extends StatelessWidget {
   const _ScannerStatusHint({
     required this.feedbackText,
@@ -3213,15 +3558,20 @@ class _ScannerOverlayPainter extends CustomPainter {
     required this.rect,
     required this.accent,
     required this.borderRadius,
+    required this.tracked,
   });
 
   final Rect rect;
   final Color accent;
   final BorderRadius borderRadius;
+  final bool tracked;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rrect = borderRadius.toRRect(rect);
+    if (tracked) {
+      canvas.drawRRect(rrect, Paint()..color = accent.withValues(alpha: 0.12));
+    }
     final glowPaint = Paint()
       ..color = accent.withValues(alpha: 0.18)
       ..style = PaintingStyle.stroke
@@ -3237,7 +3587,8 @@ class _ScannerOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ScannerOverlayPainter oldDelegate) {
-    return oldDelegate.rect != rect ||
+    return oldDelegate.tracked != tracked ||
+        oldDelegate.rect != rect ||
         oldDelegate.accent != accent ||
         oldDelegate.borderRadius != borderRadius;
   }
@@ -3315,93 +3666,39 @@ class _SessionSettingsSheet extends StatefulWidget {
 }
 
 class _SessionSettingsSheetState extends State<_SessionSettingsSheet> {
-  late bool _barcodeQuantityPromptEnabled;
-
   @override
-  void initState() {
-    super.initState();
-    _barcodeQuantityPromptEnabled = widget.barcodeQuantityPromptEnabled;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          context.s(18),
-          context.s(8),
-          context.s(18),
-          context.s(24),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Definições da sessão',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            SizedBox(height: context.s(8)),
-            Text(
-              'Estas opções prevalecem sobre o default global da aplicação para esta sessão.',
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: context.palette.textSecondary,
-              ),
-            ),
-            SizedBox(height: context.s(18)),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.s(14),
-                  vertical: context.s(8),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Sessão: pedir quantidade nas barras',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          SizedBox(height: context.s(4)),
-                          Text(
-                            'Fica guardado para esta sessão e aplica-se quando mudar para Barras.',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: context.palette.textSecondary,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(width: context.s(12)),
-                    Switch.adaptive(
-                      value: _barcodeQuantityPromptEnabled,
-                      onChanged: (value) {
-                        setState(() {
-                          _barcodeQuantityPromptEnabled = value;
-                        });
-                        widget.onBarcodeQuantityPromptChanged(value);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Definições da sessão',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 16),
+          const Text('Leitura automática de códigos de barras e Data Matrix.'),
+          const SizedBox(height: 12),
+          const Text(
+            'Ao repetir um código de barras, confirme o total de embalagens. O intervalo entre leituras é ajustável nas Definições da app.',
+          ),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _BarcodeQuantitySheet extends StatefulWidget {
-  const _BarcodeQuantitySheet({required this.code, required this.onConfirm});
+  const _BarcodeQuantitySheet({
+    required this.code,
+    required this.currentQuantity,
+    required this.onConfirm,
+  });
 
   final String code;
+  final int currentQuantity;
   final ValueChanged<int> onConfirm;
 
   @override
@@ -3414,7 +3711,7 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: '1');
+    _controller = TextEditingController(text: '${widget.currentQuantity + 1}');
   }
 
   @override
@@ -3441,7 +3738,9 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Quantidade para código de barras',
+              context.trFormat(r'São $count embalagens?', {
+                'count': widget.currentQuantity + 1,
+              }),
               style: Theme.of(context).textTheme.titleLarge,
             ),
             SizedBox(height: context.s(6)),
@@ -3450,17 +3749,18 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
             TextField(
               controller: _controller,
               keyboardType: TextInputType.number,
-              autofocus: true,
+              autofocus: false,
               decoration: InputDecoration(
-                labelText: context.tr('Quantidade'),
-                hintText: '1',
+                labelText: context.tr('Total de embalagens'),
+                hintText: '${widget.currentQuantity + 1}',
               ),
             ),
             SizedBox(height: context.s(14)),
             Wrap(
               spacing: context.s(8),
               runSpacing: context.s(8),
-              children: [1, 2, 3, 5, 10]
+              children: [3, 4, 5, 10]
+                  .where((value) => value >= widget.currentQuantity)
                   .map(
                     (value) => _QuickQtyChip(
                       value: value,
@@ -3475,17 +3775,22 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancelar'),
+                    child: const Text('É a mesma embalagem'),
                   ),
                 ),
                 SizedBox(width: context.s(12)),
                 Expanded(
                   child: FilledButton(
                     onPressed: () {
-                      final parsed = int.tryParse(_controller.text.trim()) ?? 1;
-                      widget.onConfirm(parsed.clamp(1, 999));
+                      final parsed = int.tryParse(_controller.text.trim());
+                      if (parsed == null || parsed < widget.currentQuantity) {
+                        return;
+                      }
+                      widget.onConfirm(
+                        parsed.clamp(widget.currentQuantity, 999),
+                      );
                     },
-                    child: const Text('Registar'),
+                    child: const Text('Confirmar total'),
                   ),
                 ),
               ],

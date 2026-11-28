@@ -1,13 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' hide Text;
 
 import '../backup/app_backup_service.dart';
+import '../pwa/install_service.dart';
 import '../qa/app_qa_controller.dart';
 import '../qa/app_qa_scope.dart';
 import '../../features/medication_catalog/data/catalog_csv_importer.dart';
 import '../../features/medication_catalog/domain/medication_catalog_repository.dart';
 import '../../features/medication_catalog/domain/models.dart';
+import '../../features/inventory/domain/inventory_repository.dart';
+import '../../features/inventory/domain/models.dart';
+import '../../export/expiry_calendar_exporter.dart';
+import '../../export/inventory_export_file_store.dart';
 import '../../scanner/scanner_engine.dart';
 import '../../l10n/localized_text.dart';
 import '../theme/app_theme.dart';
@@ -22,11 +29,15 @@ class SettingsPage extends StatefulWidget {
     required this.backupService,
     required this.catalogImporter,
     required this.catalogRepository,
+    this.inventoryRepository,
+    this.pwaInstallService,
   });
 
   final AppBackupService backupService;
   final CatalogCsvImporter catalogImporter;
   final MedicationCatalogRepository catalogRepository;
+  final InventoryRepository? inventoryRepository;
+  final PwaInstallService? pwaInstallService;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -39,11 +50,117 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _exportingBackup = false;
   bool _importingBackup = false;
   AppQaController? _qaController;
+  PwaInstallStatus? _pwaStatus;
+  Timer? _pwaStatusTimer;
+  bool _exportingCalendar = false;
 
   @override
   void initState() {
     super.initState();
     _refreshCatalogState();
+    if (kIsWeb) {
+      _refreshPwaStatus();
+      _pwaStatusTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => _refreshPwaStatus(),
+      );
+    }
+  }
+
+  Future<void> _refreshPwaStatus() async {
+    final status = await (widget.pwaInstallService ?? createPwaInstallService())
+        .status();
+    if (!mounted || status == _pwaStatus) {
+      return;
+    }
+    setState(() => _pwaStatus = status);
+    if (status == PwaInstallStatus.installed) {
+      _pwaStatusTimer?.cancel();
+    }
+  }
+
+  Future<void> _installPwa() async {
+    final service = widget.pwaInstallService ?? createPwaInstallService();
+    final status = await service.prompt();
+    if (!mounted) {
+      return;
+    }
+    setState(() => _pwaStatus = status);
+    if (status == PwaInstallStatus.manualBrowser ||
+        status == PwaInstallStatus.manualIos) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Instalar open-pharma-stock'),
+          content: Text(
+            status == PwaInstallStatus.manualIos
+                ? 'No Safari, toque em Partilhar e escolha Adicionar ao ecrã inicial.'
+                : 'Numa janela normal do Chrome, abra o menu ⋮ e escolha Instalar app ou Adicionar ao ecrã inicial.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Fechar'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportCalendar(AppSettingsState settings) async {
+    final repository = widget.inventoryRepository;
+    if (repository == null || _exportingCalendar) return;
+    setState(() => _exportingCalendar = true);
+    try {
+      final sessions = await repository.listSessions();
+      final events = <ScanEvent>[];
+      for (final session in sessions) {
+        events.addAll(await repository.listEventsForSession(session.id));
+      }
+      final repeat = switch (settings.calendarReminderRepeat) {
+        'every1Day' => CalendarRepeat.every1Day,
+        'every3Days' => CalendarRepeat.every3Days,
+        'every7Days' => CalendarRepeat.every7Days,
+        _ => CalendarRepeat.never,
+      };
+      final content = const ExpiryCalendarExporter().build(
+        sessions: sessions,
+        events: events,
+        daysBefore: settings.calendarReminderDaysBefore,
+        repeat: repeat,
+      );
+      if (!content.contains('BEGIN:VEVENT')) {
+        if (mounted) {
+          _showMessage('Não há validades para exportar');
+        }
+        return;
+      }
+      await createInventoryExportFileStore().save(
+        'open-pharma-stock-validades.ics',
+        content,
+        'text/calendar',
+      );
+      if (mounted) {
+        _showMessage(
+          'Lembretes exportados. Importe o ficheiro no seu calendário.',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        _showMessage('Falha ao exportar lembretes: $error');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _exportingCalendar = false);
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -152,7 +269,13 @@ class _SettingsPageState extends State<SettingsPage> {
         '${timestamp.hour.toString().padLeft(2, '0')}'
         '${timestamp.minute.toString().padLeft(2, '0')}.opsbackup.json';
     String? exportPath;
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (kIsWeb) {
+      await widget.backupService.saveDownload(
+        suggestedName,
+        await widget.backupService.exportToText(),
+      );
+      return;
+    } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       exportPath = suggestedName;
     } else {
       try {
@@ -271,7 +394,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _importingBackup = true;
     });
     try {
-      final summary = await widget.backupService.importFromPath(selectedPath);
+      final summary = await widget.backupService.importFromText(
+        await XFile(selectedPath).readAsString(),
+      );
       await _refreshCatalogState();
       if (!mounted) {
         return;
@@ -417,6 +542,26 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 SizedBox(height: context.s(28)),
+                if (kIsWeb && _pwaStatus != PwaInstallStatus.installed) ...[
+                  _SectionTitle('INSTALAÇÃO'),
+                  SizedBox(height: context.s(12)),
+                  _SettingsBlock(
+                    children: [
+                      _OptionRow(
+                        icon: Icons.install_mobile_outlined,
+                        title: 'Instalar app',
+                        subtitle: _pwaStatus == PwaInstallStatus.available
+                            ? 'Instale a partir deste botão.'
+                            : _pwaStatus == PwaInstallStatus.manualIos
+                            ? 'No Safari, use Partilhar e depois Adicionar ao ecrã inicial.'
+                            : 'Numa janela normal, use o menu do Chrome: Instalar app ou Adicionar ao ecrã inicial.',
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _installPwa,
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: context.s(28)),
+                ],
                 _SectionTitle('APARÊNCIA'),
                 SizedBox(height: context.s(12)),
                 _SettingsBlock(
@@ -437,13 +582,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     _OptionRow(
                       icon: Icons.center_focus_strong_outlined,
                       title: 'Modo de leitura',
-                      trailing: _SelectionPill(
-                        settings.preferredScanMode == ScanMode.dataMatrix
-                            ? 'Data Matrix'
-                            : 'Barras',
-                      ),
-                      onTap: () =>
-                          _showScanModeSheet(context, controller, settings),
+                      trailing: const _SelectionPill('Automática'),
+                      onTap: null,
                     ),
                     _ToggleRow(
                       icon: Icons.settings_backup_restore_outlined,
@@ -457,11 +597,24 @@ class _SettingsPageState extends State<SettingsPage> {
                       value: settings.autoTorch,
                       onChanged: controller.setAutoTorch,
                     ),
-                    _ToggleRow(
+                    _OptionRow(
                       icon: Icons.pin_outlined,
-                      title: 'Barras: pedir quantidade',
-                      value: settings.barcodeQuantityPromptByDefault,
-                      onChanged: controller.setBarcodeQuantityPromptByDefault,
+                      title: 'Confirmar embalagens repetidas',
+                      subtitle:
+                          'Depois do intervalo, confirme se é outra embalagem.',
+                      trailing: const _SelectionPill('Ativo'),
+                    ),
+                    _OptionRow(
+                      icon: Icons.timer_outlined,
+                      title: 'Intervalo para repetir o mesmo código',
+                      trailing: _SelectionPill(
+                        '${settings.barcodeRepeatIntervalSeconds} s',
+                      ),
+                      onTap: () => _showBarcodeRepeatIntervalSheet(
+                        context,
+                        controller,
+                        settings,
+                      ),
                     ),
                     _ToggleRow(
                       icon: Icons.vibration_outlined,
@@ -537,6 +690,20 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                       onTap: () =>
                           _showExpiryDaysSheet(context, controller, settings),
+                    ),
+                    _OptionRow(
+                      icon: Icons.calendar_month_outlined,
+                      title: 'Lembretes no calendário',
+                      subtitle:
+                          'Hora local: 09:00. Os avisos dependem do calendário onde importar.',
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: widget.inventoryRepository == null
+                          ? null
+                          : () => _showCalendarSheet(
+                              context,
+                              controller,
+                              settings,
+                            ),
                     ),
                   ],
                 ),
@@ -680,9 +847,11 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _qaController?.unregisterAction(AppQaActionId.settingsRefreshCatalogState);
+    _pwaStatusTimer?.cancel();
     super.dispose();
   }
 
+  // ignore: unused_element
   Future<void> _showScanModeSheet(
     BuildContext context,
     AppSettingsController controller,
@@ -707,6 +876,33 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _showBarcodeRepeatIntervalSheet(
+    BuildContext context,
+    AppSettingsController controller,
+    AppSettingsState settings,
+  ) async {
+    final selected = await showModalBottomSheet<int>(
+      context: context,
+      builder: (context) => _OptionsSheet<int>(
+        title: 'Intervalo para repetir o mesmo código',
+        value: settings.barcodeRepeatIntervalSeconds,
+        options: [1, 2, 3, 5, 10, 15, 30]
+            .map(
+              (seconds) => _SheetOption(
+                value: seconds,
+                label: context.trFormat(r'$seconds segundos', {
+                  'seconds': seconds,
+                }),
+              ),
+            )
+            .toList(),
+      ),
+    );
+    if (selected != null) {
+      await controller.setBarcodeRepeatIntervalSeconds(selected);
+    }
+  }
+
   Future<void> _showExportPreferenceSheet(
     BuildContext context,
     AppSettingsController controller,
@@ -723,6 +919,10 @@ class _SettingsPageState extends State<SettingsPage> {
             _SheetOption(value: ExportPreference.csv, label: 'CSV'),
             _SheetOption(value: ExportPreference.json, label: 'JSON'),
             _SheetOption(value: ExportPreference.txt, label: 'TXT'),
+            _SheetOption(
+              value: ExportPreference.sifarma,
+              label: 'Sifarma (TXT terminal)',
+            ),
           ],
         );
       },
@@ -758,6 +958,52 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _showCalendarSheet(
+    BuildContext context,
+    AppSettingsController controller,
+    AppSettingsState settings,
+  ) async {
+    final days = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: Theme.of(context).cardColor,
+      builder: (context) => _OptionsSheet<int>(
+        title: 'Lembrete antes da validade',
+        value: settings.calendarReminderDaysBefore,
+        options: const [
+          _SheetOption(value: 0, label: 'No dia'),
+          _SheetOption(value: 1, label: '1 dia antes'),
+          _SheetOption(value: 3, label: '3 dias antes'),
+          _SheetOption(value: 7, label: '7 dias antes'),
+          _SheetOption(value: 14, label: '14 dias antes'),
+          _SheetOption(value: 30, label: '30 dias antes'),
+          _SheetOption(value: 60, label: '60 dias antes'),
+          _SheetOption(value: 90, label: '90 dias antes'),
+        ],
+      ),
+    );
+    if (days == null || !context.mounted) return;
+    await controller.setCalendarReminderDaysBefore(days);
+    if (!context.mounted) return;
+    final repeat = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).cardColor,
+      builder: (context) => _OptionsSheet<String>(
+        title: 'Repetir até à validade',
+        value: settings.calendarReminderRepeat,
+        options: const [
+          _SheetOption(value: 'never', label: 'Nunca'),
+          _SheetOption(value: 'every1Day', label: 'Todos os dias'),
+          _SheetOption(value: 'every3Days', label: 'De 3 em 3 dias'),
+          _SheetOption(value: 'every7Days', label: 'De 7 em 7 dias'),
+        ],
+      ),
+    );
+    if (repeat == null) return;
+    await controller.setCalendarReminderRepeat(repeat);
+    if (!mounted) return;
+    await _exportCalendar(controller.value);
+  }
+
   String _exportPreferenceLabel(ExportPreference preference) {
     switch (preference) {
       case ExportPreference.csv:
@@ -766,6 +1012,8 @@ class _SettingsPageState extends State<SettingsPage> {
         return 'JSON';
       case ExportPreference.txt:
         return 'TXT';
+      case ExportPreference.sifarma:
+        return 'Sifarma';
     }
   }
 }

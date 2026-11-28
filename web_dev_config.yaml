@@ -1,0 +1,8 @@
+# Local `flutter run -d web-server` settings: same isolation headers as
+# vercel.json, so sqlite3.wasm / drift_worker.js behave like production.
+server:
+  headers:
+    - name: Cross-Origin-Opener-Policy
+      value: same-origin
+    - name: Cross-Origin-Embedder-Policy
+      value: require-corp

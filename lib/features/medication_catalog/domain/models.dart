@@ -1,4 +1,5 @@
 class MedicationSource {
+  static const String photoConfirmed = 'photo_confirmed';
   static const String csvManual = 'csv_manual';
   static const String infarmed = 'infarmed';
   static const String ema = 'ema';
@@ -6,6 +7,7 @@ class MedicationSource {
 }
 
 class MedicationSourcePriority {
+  static const int photoConfirmed = 900;
   static const int csvManual = 1000;
   static const int infarmed = 700;
   static const int ema = 600;
@@ -117,13 +119,7 @@ class MedicationResolution {
   bool get isResolved => medication != null;
 }
 
-enum RemoteProviderStatus {
-  resolved,
-  notFound,
-  unsupported,
-  error,
-  partial,
-}
+enum RemoteProviderStatus { resolved, notFound, unsupported, error, partial }
 
 class RemoteProviderResult {
   const RemoteProviderResult({

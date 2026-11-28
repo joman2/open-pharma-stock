@@ -1,8 +1,6 @@
-import 'dart:io';
-
 import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
-import 'package:path_provider/path_provider.dart';
+
+import 'database_connection.dart';
 
 part 'app_database.g.dart';
 
@@ -123,7 +121,8 @@ class MedicationCatalogStateTable extends Table {
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
+  AppDatabase([QueryExecutor? executor])
+    : super(executor ?? openDatabaseConnection());
 
   AppDatabase.forTesting(super.executor);
 
@@ -210,14 +209,4 @@ class AppDatabase extends _$AppDatabase {
       'ON medication_enrichment_status(normalized_code, code_kind, next_retry_at)',
     );
   }
-}
-
-LazyDatabase _openConnection() {
-  return LazyDatabase(() async {
-    final dbFolder = await getApplicationDocumentsDirectory();
-    final file = File(
-      '${dbFolder.path}${Platform.pathSeparator}open_pharma_stock.sqlite',
-    );
-    return NativeDatabase(file);
-  });
 }

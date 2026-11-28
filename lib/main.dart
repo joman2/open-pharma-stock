@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,11 +18,33 @@ import 'features/medication_catalog/domain/medication_enrichment_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-  ]);
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
   final database = AppDatabase();
+  if (kIsWeb) {
+    try {
+      await database.customSelect('SELECT 1').get();
+    } catch (_) {
+      runApp(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Não foi possível abrir o armazenamento local. '
+                  'Volte a abrir a aplicação num navegador com armazenamento disponível. '
+                  'Os seus dados não foram substituídos.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+  }
   final repository = DriftInventoryRepository(db: database);
   final medicationCatalogRepository = DriftMedicationCatalogRepository(
     db: database,

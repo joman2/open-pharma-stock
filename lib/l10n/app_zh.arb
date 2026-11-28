@@ -1,6 +1,6 @@
 {
   "@@locale": "zh",
-  "appTitle": "开放药品库存",
+  "appTitle": "open-pharma-stock",
   "m000": "$_totalReads",
   "m001": "$codeType|$code",
   "m002": "$目录/$suggestedName",

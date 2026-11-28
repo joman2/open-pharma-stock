@@ -1,6 +1,6 @@
 {
   "@@locale": "zh_Hant",
-  "appTitle": "開放藥品庫存",
+  "appTitle": "open-pharma-stock",
   "m000": "$_totalReads",
   "m001": "$codeType|$code",
   "m002": "$目錄/$suggestedName",

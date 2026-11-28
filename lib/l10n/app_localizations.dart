@@ -41,10 +41,10 @@ class AppLocalizations {
         _testFallback;
   }
 
-  String get appTitle => _messages['appTitle'] ?? 'Open Pharma Stock';
+  String get appTitle => _messages['appTitle'] ?? 'open-pharma-stock';
 
   String text(String source) {
-    final key = legacyMessageKeys[source];
+    final key = legacyMessageKeys[source] ?? recentMessageKeys[source];
     if (_messages.isEmpty && locale.languageCode == 'pt') {
       // Widget tests that mount a page without MaterialApp do not load assets.
       return source;
@@ -55,6 +55,9 @@ class AppLocalizations {
       return source;
     }
     final message = _messages[key];
+    // Keep the previous source fallback for recent copy in other locales.
+    // Existing required catalogue messages remain strict.
+    if (message == null && recentMessageKeys.containsKey(source)) return source;
     if (message == null) {
       throw StateError(
         'Missing ARB message $key for ${locale.toLanguageTag()}',

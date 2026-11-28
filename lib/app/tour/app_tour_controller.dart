@@ -138,16 +138,11 @@ class AppTourController extends ValueNotifier<AppTourState> {
         : await repository.listItems(firstSession.id);
     final hasProductDetailSurface = firstSessionItems.isNotEmpty;
 
-    final steps = <AppTourStep>[];
-
-    if (origin == AppTourStartOrigin.manualReplay) {
-      steps.addAll(
-        _settingsSegment(includeProductDetail: hasProductDetailSurface),
-      );
+    if (origin == AppTourStartOrigin.automatic) {
+      return _automaticSegment(hasSessions);
     }
 
-    steps.addAll(_sessionsSegment(hasSessions));
-
+    final steps = <AppTourStep>[..._sessionsSegment(hasSessions)];
     if (hasSessions) {
       steps.addAll(_inventorySegment());
       steps.addAll(_exportSegment());
@@ -158,19 +153,46 @@ class AppTourController extends ValueNotifier<AppTourState> {
           page: AppTourPage.sessions,
           title: 'Próximo passo',
           description:
-              'Quando criar a primeira sessão, pode voltar a abrir este tutorial para ver o fluxo completo de contagem, scanner e exportação.',
+              'Crie a primeira sessão para começar a contagem. Depois pode relançar este tutorial para ver o scanner e a exportação.',
           allowBack: true,
         ),
       );
     }
-
-    if (origin == AppTourStartOrigin.automatic) {
-      steps.addAll(
-        _settingsSegment(includeProductDetail: hasProductDetailSurface),
-      );
-    }
-
+    steps.addAll(
+      _settingsSegment(includeProductDetail: hasProductDetailSurface),
+    );
     return steps;
+  }
+
+  List<AppTourStep> _automaticSegment(bool hasSessions) {
+    return [
+      const AppTourStep(
+        id: 'sessions.new_session',
+        page: AppTourPage.sessions,
+        title: 'Comece uma contagem',
+        description:
+            'Cada sessão corresponde a um local ou momento de contagem.',
+        allowBack: false,
+      ),
+      AppTourStep(
+        id: 'sessions.fab',
+        page: AppTourPage.sessions,
+        title: 'Criar sessão',
+        description: 'Nova sessão cria uma contagem para um local ou momento.',
+        targetId: AppTourTargetId.sessionsNewSessionFab,
+        nextLabel: hasSessions ? 'Seguinte' : 'Começar',
+      ),
+      if (hasSessions)
+        const AppTourStep(
+          id: 'sessions.first_card',
+          page: AppTourPage.sessions,
+          title: 'Retomar sessão',
+          description:
+              'Toque numa sessão para continuar a contagem onde ficou.',
+          targetId: AppTourTargetId.sessionsFirstSessionCard,
+          nextLabel: 'Começar',
+        ),
+    ];
   }
 
   List<AppTourStep> _sessionsSegment(bool hasSessions) {
@@ -274,18 +296,18 @@ class AppTourController extends ValueNotifier<AppTourState> {
       AppTourStep(
         id: 'inventory.scanner_modes',
         page: AppTourPage.inventory,
-        title: 'Escolher o modo de leitura',
+        title: 'Leitura automática',
         description:
-            'Com o scanner aberto pode alternar entre Data Matrix e códigos de barras consoante a embalagem.',
-        targetId: AppTourTargetId.inventoryScannerModeDataMatrix,
+            'O leitor reconhece barras e Data Matrix. Arraste a lista para ajustar o espaço da câmara.',
+        targetId: AppTourTargetId.inventoryScannerFab,
         enterActionId: AppTourActionId.openScanner,
       ),
       AppTourStep(
         id: 'inventory.scanner_pause',
         page: AppTourPage.inventory,
-        title: 'Lanterna manual',
+        title: 'Repetições e lanterna',
         description:
-            'Na faixa inferior do scanner pode alternar entre Data Matrix, Barras e ligar ou desligar manualmente a lanterna.',
+            'Use Flash quando disponível. Ao repetir um código de barras, confirme o total de embalagens.',
         targetId: AppTourTargetId.inventoryScannerTorchButton,
         enterActionId: AppTourActionId.openScanner,
       ),
@@ -378,8 +400,8 @@ class AppTourController extends ValueNotifier<AppTourState> {
           id: 'product_detail.metadata',
           page: AppTourPage.productDetail,
           title: 'Metadados do medicamento',
-        description:
-            'No detalhe do produto vê sempre o cartão de metadados. Se houver CSV, ele domina; se não houver, a app pode mostrar dados enriquecidos por fallback remoto com proveniência visível.',
+          description:
+              'Identifique a embalagem com uma fotografia ou preencha os dados. Reveja o texto antes de guardar; fica disponível neste dispositivo.',
           targetId: AppTourTargetId.productDetailMetadataCard,
         ),
       AppTourStep(
@@ -408,6 +430,8 @@ class AppTourController extends ValueNotifier<AppTourState> {
     value = value.copyWith(isBusy: true, stepIndex: index);
     final step = value.steps[index];
 
+    FocusManager.instance.primaryFocus?.unfocus();
+    await _waitForFrames(1);
     await _navigateForStep(step);
     if (step.enterActionId != null) {
       final action = _actions[step.enterActionId!];
@@ -498,12 +522,6 @@ class AppTourController extends ValueNotifier<AppTourState> {
       await _waitForFrames();
       return;
     }
-    if (value.origin == AppTourStartOrigin.manualReplay &&
-        value.currentStep?.page == AppTourPage.settings) {
-      _visiblePage = AppTourPage.settings;
-      await _waitForFrames();
-      return;
-    }
     await _goToSessionsRoot();
     final navigator = navigatorKey.currentState;
     if (navigator == null) {
@@ -512,6 +530,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
     navigator.push(
       MaterialPageRoute(
         builder: (_) => SettingsPage(
+          inventoryRepository: repository,
           backupService: backupService,
           catalogImporter: catalogImporter,
           catalogRepository: catalogRepository,

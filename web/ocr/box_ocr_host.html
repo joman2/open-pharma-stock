@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+(() => {
+  const nativeWorkers = new Set();
+  const NativeWorker = window.Worker;
+  window.Worker = new Proxy(NativeWorker, {
+    construct(Target, args) {
+      const worker = Reflect.construct(Target, args);
+      nativeWorkers.add(worker);
+      return worker;
+    },
+  });
+  let cancelled = false;
+  const terminateNativeWorkers = () => {
+    cancelled = true;
+    for (const worker of nativeWorkers) {
+      try { worker.terminate(); } catch (_) { /* best-effort cleanup */ }
+    }
+    nativeWorkers.clear();
+  };
+  window.openPharmaOcrHostTerminate = terminateNativeWorkers;
+  const tesseractReady = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'tesseract.min.js';
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Não foi possível carregar o reconhecimento local.'));
+    document.head.append(script);
+  });
+  const reply = payload => parent.postMessage({ channel: 'open-pharma-ocr-host', ...payload }, location.origin);
+  window.addEventListener('message', async event => {
+    if (event.source !== parent || event.origin !== location.origin || event.data?.channel !== 'open-pharma-ocr-parent' || event.data?.type !== 'recognize') return;
+    try {
+      await tesseractReady;
+      if (cancelled) return;
+      const worker = await window.Tesseract.createWorker('por', 1, {
+        workerPath: 'worker.min.js', workerBlobURL: false, corePath: 'core', langPath: 'lang',
+        logger: progress => reply({ type: 'progress', progress }),
+      });
+      if (cancelled) { await worker.terminate(); return; }
+      const result = await worker.recognize(event.data.blob);
+      await worker.terminate();
+      nativeWorkers.delete(worker.worker);
+      if (!cancelled) reply({ type: 'result', result: { text: result.data.text || '', confidence: result.data.confidence || 0 } });
+    } catch (error) {
+      if (!cancelled) reply({ type: 'error', message: error?.message || 'Não foi possível identificar a caixa.' });
+    }
+  });
+})();
+</script>
