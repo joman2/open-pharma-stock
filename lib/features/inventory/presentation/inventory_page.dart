@@ -1739,16 +1739,6 @@ class _InventoryPageState extends State<InventoryPage>
               borderRadius: BorderRadius.circular(18),
               child: ScanOverlay(tracker: _tracker),
             ),
-            ValueListenableBuilder<_ScannerOverlayViewState>(
-              valueListenable: _scannerOverlay,
-              builder: (context, overlay, child) {
-                return _ScannerOverlay(
-                  visualState: overlay.visualState,
-                  title: overlay.title,
-                  feedback: overlay.feedbackText,
-                );
-              },
-            ),
             _buildScannerDebugOverlay(),
           ],
         );
@@ -1951,14 +1941,16 @@ class _InventoryPageState extends State<InventoryPage>
               child: _buildScannerDrawerBody(),
             )
           : _buildInventoryList(),
-      floatingActionButton: TourTargetAnchor(
-        targetId: AppTourTargetId.inventoryScannerFab,
-        child: FloatingActionButton.extended(
-          onPressed: _toggleScanner,
-          icon: Icon(_scannerOpen ? Icons.close : Icons.center_focus_strong),
-          label: Text(_scannerOpen ? 'Fechar leitor' : 'Abrir leitor'),
-        ),
-      ),
+      floatingActionButton: _scannerOpen
+          ? null
+          : TourTargetAnchor(
+              targetId: AppTourTargetId.inventoryScannerFab,
+              child: FloatingActionButton.extended(
+                onPressed: _toggleScanner,
+                icon: const Icon(Icons.center_focus_strong),
+                label: const Text('Abrir leitor'),
+              ),
+            ),
     );
   }
 
@@ -2079,10 +2071,102 @@ class _InventoryPageState extends State<InventoryPage>
     );
   }
 
+  /// Alturas do painel do leitor (fração do ecrã).
+  static const double _panelMin = 0.26;
+  static const double _panelMax = 0.85;
+
+  int get _totalBoxes => _items.fold<int>(0, (total, item) => total + item.qty);
+
+  /// Painel por baixo da câmara: sessão, última leitura (com "Anular") e,
+  /// ao puxar para cima, os produtos já contados.
+  Widget _buildScannerPanel(ScrollController controller) {
+    final theme = Theme.of(context);
+    final last = _events.where((event) => !event.isDeleted).firstOrNull;
+    final products = _items.length;
+    return ListView(
+      controller: controller,
+      padding: EdgeInsets.fromLTRB(
+        context.s(16),
+        context.s(20),
+        context.s(16),
+        context.s(24),
+      ),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.session.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  Text(
+                    '${products == 1 ? '1 produto' : '$products produtos'}'
+                    ' · '
+                    '${_totalBoxes == 1 ? '1 embalagem' : '$_totalBoxes embalagens'}',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: context.s(8)),
+            TourTargetAnchor(
+              targetId: AppTourTargetId.inventoryScannerFab,
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                  backgroundColor: context.palette.surfaceMuted,
+                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                ),
+                onPressed: _closeScanner,
+                icon: const Icon(Icons.close_rounded),
+                label: const Text('Fechar leitor'),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: context.s(12)),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 220),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: SizeTransition(sizeFactor: animation, child: child),
+          ),
+          child: last == null
+              ? const _LastReadCard.empty(key: ValueKey('empty'))
+              : _LastReadCard(
+                  key: ValueKey(last.id),
+                  name: _displayNameFor(last.productCode, last.codeType),
+                  total: _quantityFor(last.productCode, last.codeType),
+                  onUndo: () => _undoRead(last),
+                ),
+        ),
+        SizedBox(height: context.s(18)),
+        Text('Produtos contados', style: theme.textTheme.labelLarge),
+        SizedBox(height: context.s(8)),
+        _buildProductsTab(),
+      ],
+    );
+  }
+
+  /// Desfaz a última leitura sem perguntar (é o gesto de "engano").
+  Future<void> _undoRead(ScanEvent event) async {
+    final deleted = await widget.repository.deleteEvent(event.id);
+    if (!deleted || !mounted) {
+      return;
+    }
+    await _reloadInventoryData();
+    _showSnack('Leitura anulada');
+  }
+
   Widget _buildScannerDrawerBody() {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final extent = _scannerDrawerExtent.clamp(0.18, 0.82);
+        final extent = _scannerDrawerExtent.clamp(_panelMin, _panelMax);
         final cameraHeight = constraints.maxHeight * (1 - extent);
         return Stack(
           children: [
@@ -2097,19 +2181,43 @@ class _InventoryPageState extends State<InventoryPage>
               ),
             ),
             Positioned(
-              top: 12,
-              right: 12,
-              child: TourTargetAnchor(
-                targetId: AppTourTargetId.inventoryScannerTorchButton,
-                child: _TorchButton(
-                  controller: _cameraController,
-                  scannerOpen: _scannerOpen,
+              top: 0,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ValueListenableBuilder<_ScannerOverlayViewState>(
+                          valueListenable: _scannerOverlay,
+                          builder: (context, overlay, child) {
+                            return _ScannerOverlay(
+                              visualState: overlay.visualState,
+                              title: overlay.title,
+                              feedback: overlay.feedbackText,
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TourTargetAnchor(
+                        targetId: AppTourTargetId.inventoryScannerTorchButton,
+                        child: _TorchButton(
+                          controller: _cameraController,
+                          scannerOpen: _scannerOpen,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
             NotificationListener<DraggableScrollableNotification>(
               onNotification: (notification) {
-                final next = notification.extent.clamp(0.18, 0.82);
+                final next = notification.extent.clamp(_panelMin, _panelMax);
                 if ((next - _scannerDrawerExtent).abs() > 0.001) {
                   setState(() => _scannerDrawerExtent = next);
                   _drawerPersistTimer?.cancel();
@@ -2124,10 +2232,10 @@ class _InventoryPageState extends State<InventoryPage>
               },
               child: DraggableScrollableSheet(
                 initialChildSize: extent,
-                minChildSize: 0.18,
-                maxChildSize: 0.82,
+                minChildSize: _panelMin,
+                maxChildSize: _panelMax,
                 snap: true,
-                snapSizes: const [0.18, 0.45, 0.82],
+                snapSizes: const [_panelMin, 0.5, _panelMax],
                 builder: (context, scrollController) => Material(
                   color: Theme.of(context).scaffoldBackgroundColor,
                   borderRadius: const BorderRadius.vertical(
@@ -2136,7 +2244,7 @@ class _InventoryPageState extends State<InventoryPage>
                   clipBehavior: Clip.antiAlias,
                   child: Stack(
                     children: [
-                      _buildInventoryList(controller: scrollController),
+                      _buildScannerPanel(scrollController),
                       const Positioned(
                         top: 8,
                         left: 0,
@@ -3090,7 +3198,7 @@ class _TorchButton extends StatelessWidget {
     final controller = this.controller;
     if (controller == null) {
       return const Tooltip(
-        message: 'Flash indisponível neste dispositivo',
+        message: 'Lanterna indisponível neste dispositivo',
         child: _TorchToggleChip(enabled: false, isOn: false, onTap: null),
       );
     }
@@ -3108,7 +3216,7 @@ class _TorchButton extends StatelessWidget {
         return canToggle
             ? chip
             : Tooltip(
-                message: 'Flash indisponível neste dispositivo',
+                message: 'Lanterna indisponível neste dispositivo',
                 child: chip,
               );
       },
@@ -3133,31 +3241,18 @@ class _TorchToggleChip extends StatelessWidget {
         ? Colors.black.withValues(alpha: 0.36)
         : Colors.black.withValues(alpha: 0.22);
     final foreground = enabled ? Colors.white : Colors.white54;
-    return SizedBox(
-      height: 52,
+    return SizedBox.square(
+      dimension: 44,
       child: Material(
         color: background,
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isOn ? Icons.flash_on : Icons.flash_off,
-                  color: foreground,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Flash',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelLarge?.copyWith(color: foreground),
-                ),
-              ],
+          child: Center(
+            child: Icon(
+              isOn ? Icons.flashlight_on_rounded : Icons.flashlight_off_rounded,
+              color: foreground,
             ),
           ),
         ),
@@ -3223,48 +3318,130 @@ class _ScannerOverlay extends StatelessWidget {
       _ => Icons.qr_code_scanner_rounded,
     };
     return IgnorePointer(
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: Padding(
-          // À direita fica o botão da lanterna.
-          padding: const EdgeInsets.fromLTRB(6, 6, 118, 6),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: accent.withValues(alpha: 0.7)),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withValues(alpha: 0.7)),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: accent, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(color: Colors.white),
+              ),
             ),
-            child: Row(
-              children: [
-                Icon(icon, color: accent, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.titleSmall?.copyWith(color: Colors.white),
-                  ),
+            if (feedback.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              Text(
+                feedback,
+                maxLines: 1,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: accent,
+                  fontWeight: FontWeight.w700,
                 ),
-                if (feedback.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    feedback,
-                    maxLines: 1,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: accent,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Última leitura em destaque no painel do leitor.
+class _LastReadCard extends StatelessWidget {
+  const _LastReadCard({
+    super.key,
+    required String this.name,
+    required int this.total,
+    required VoidCallback this.onUndo,
+  });
+
+  const _LastReadCard.empty({super.key})
+    : name = null,
+      total = null,
+      onUndo = null;
+
+  final String? name;
+  final int? total;
+  final VoidCallback? onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = context.palette;
+    if (name == null) {
+      return Container(
+        padding: EdgeInsets.all(context.s(14)),
+        decoration: BoxDecoration(
+          color: palette.surfaceMuted,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.qr_code_scanner_rounded),
+            SizedBox(width: context.s(12)),
+            Expanded(
+              child: Text(
+                'Aponte a câmara às caixas. Cada código lido aparece aqui.',
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    const green = Color(0xFF5CE1A8);
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        context.s(14),
+        context.s(10),
+        context.s(6),
+        context.s(10),
+      ),
+      decoration: BoxDecoration(
+        color: palette.surfaceMuted,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: green.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle_rounded, color: green, size: 28),
+          SizedBox(width: context.s(12)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+                Text(
+                  total == 1 ? '1 embalagem' : '$total embalagens',
+                  style: theme.textTheme.bodySmall,
+                ),
               ],
             ),
           ),
-        ),
+          TextButton.icon(
+            onPressed: onUndo,
+            icon: const Icon(Icons.undo_rounded),
+            label: const Text('Anular'),
+          ),
+        ],
       ),
     );
   }
