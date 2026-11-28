@@ -34,6 +34,15 @@
 - Uses Chrome's native BarcodeDetector when available (fast, many codes per
   frame), ZXing in a worker otherwise; continuous focus when supported.
 - Reader mode has a fixed layout: camera on the top 2/5, panel below.
+- Code frames are drawn by the browser on a canvas over the video (60 fps,
+  no Flutter repaint over the camera); a small corner readout shows the
+  reader in use, reads per second and decode time.
+- Torch works in the browser when the phone allows it.
+- Barcodes count only after 3 matching reads, and a different barcode read
+  on top of one already tracked is ignored (no phantom products).
+- Product lists build only the visible cards.
+- The web build uses WebAssembly (skwasm renderer, multi-threaded) with an
+  automatic JavaScript fallback: `flutter build web --wasm ...`.
 - Motion across the app: smoother sheets, press feedback on buttons, animated
   counts, highlight on products that just changed, fade/slide page changes.
 - Exported files are named after the inventory (e.g. "Prateleira A.txt");

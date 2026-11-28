@@ -68,7 +68,10 @@ class TrackedCode {
   bool handled = false;
 
   bool get isDataMatrix => format == 'DATA_MATRIX';
-  bool get isStable => hits >= (isDataMatrix ? 1 : 2);
+
+  /// Data Matrix traz verificação forte (1 imagem chega); códigos de
+  /// barras confirmam-se em 3 imagens, para não contar leituras erradas.
+  bool get isStable => hits >= (isDataMatrix ? 1 : 3);
   Offset get center => quadCenter(quad);
   double get size => quadSize(quad);
 }
@@ -116,6 +119,12 @@ class ScanTracker extends ChangeNotifier {
           ..lastSeenAt = now
           ..hits += 1;
         matched.add(track);
+        continue;
+      }
+      // Código de barras diferente exatamente onde já seguimos outro:
+      // é quase sempre uma leitura errada do mesmo código (movimento,
+      // reflexo). Não cria produto fantasma.
+      if (!detection.isDataMatrix && _conflictsWithTracked(detection, center)) {
         continue;
       }
       final created = TrackedCode._(
@@ -186,6 +195,17 @@ class ScanTracker extends ChangeNotifier {
     _tracks.clear();
     _ghosts.clear();
     notifyListeners();
+  }
+
+  bool _conflictsWithTracked(CodeDetection detection, Offset center) {
+    final size = quadSize(detection.quad);
+    return _tracks.any(
+      (t) =>
+          !t.isDataMatrix &&
+          t.raw != detection.raw &&
+          t.hits >= 2 &&
+          (t.center - center).distance < math.max(t.size, size) * 0.5,
+    );
   }
 
   TrackedCode? _closest(

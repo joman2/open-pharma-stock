@@ -25,6 +25,7 @@ import '../../../export/inventory_exporter.dart';
 import '../../../export/inventory_export_file_store.dart';
 import '../../../scanner/mobile_scanner_engine.dart';
 import '../../../scanner/scanner_engine.dart';
+import 'scanner/overlay_sink.dart';
 import 'scanner/scan_overlay.dart';
 import 'scanner/scan_tracker.dart';
 import '../../../l10n/localized_text.dart';
@@ -196,6 +197,11 @@ class _InventoryPageState extends State<InventoryPage>
       ),
     );
     _bindEngine();
+    if (overlayDrawnByBrowser) {
+      _tracker.addListener(
+        () => pushOverlayTracks(scanTracksJson(_tracker.tracks)),
+      );
+    }
     _searchController.addListener(() {
       if (mounted) {
         setState(() {});
@@ -1805,10 +1811,11 @@ class _InventoryPageState extends State<InventoryPage>
                       },
                     ),
             ),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: ScanOverlay(tracker: _tracker),
-            ),
+            if (!overlayDrawnByBrowser)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: ScanOverlay(tracker: _tracker),
+              ),
             _buildScannerDebugOverlay(),
           ],
         );
@@ -1888,7 +1895,6 @@ class _InventoryPageState extends State<InventoryPage>
   }
 
   Widget _buildProductsTab() {
-    final statsByCode = _eventStatsByCode;
     final items = _filteredItems;
     if (items.isEmpty) {
       return TourTargetAnchor(
@@ -1899,55 +1905,79 @@ class _InventoryPageState extends State<InventoryPage>
         ),
       );
     }
+    final statsByCode = _eventStatsByCode;
+    return Column(
+      children: [
+        for (var i = 0; i < items.length; i++)
+          _buildProductTile(items[i], statsByCode, first: i == 0),
+      ],
+    );
+  }
 
-    return TourTargetAnchor(
-      targetId: AppTourTargetId.inventoryProductsList,
-      child: Column(
-        children: items.map((item) {
-          final summary = statsByCode[item.productCode];
-          final fresh =
-              DateTime.now().difference(item.lastScanAt) <
-              const Duration(seconds: 2);
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: FreshHighlight(
-              key: ValueKey('${item.id}-${item.qty}'),
-              active: fresh,
-              child: Pressable(
-                scale: 0.98,
-                child: _ProductCard(
-                  item: item,
-                  summary: summary,
-                  resolution: _resolutionForCode(
-                    item.productCode,
-                    item.codeType,
+  /// Lista de produtos que só constrói os cartões que estão no ecrã
+  /// (fluida mesmo com centenas de produtos).
+  Widget _buildProductsSliver() {
+    final items = _filteredItems;
+    if (items.isEmpty) {
+      return SliverToBoxAdapter(child: _buildProductsTab());
+    }
+    final statsByCode = _eventStatsByCode;
+    return SliverList.builder(
+      itemCount: items.length,
+      itemBuilder: (context, index) =>
+          _buildProductTile(items[index], statsByCode, first: index == 0),
+    );
+  }
+
+  Widget _buildProductTile(
+    InventoryItem item,
+    Map<String, _EventSummary> statsByCode, {
+    required bool first,
+  }) {
+    final fresh =
+        DateTime.now().difference(item.lastScanAt) < const Duration(seconds: 2);
+    final tile = Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: FreshHighlight(
+        key: ValueKey('${item.id}-${item.qty}'),
+        active: fresh,
+        child: Pressable(
+          scale: 0.98,
+          child: RepaintBoundary(
+            child: _ProductCard(
+              item: item,
+              summary: statsByCode[item.productCode],
+              resolution: _resolutionForCode(item.productCode, item.codeType),
+              onTap: () async {
+                if (_scannerOpen) {
+                  await _closeScanner();
+                }
+                if (!mounted) {
+                  return;
+                }
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ProductDetailPage(
+                      repository: widget.repository,
+                      enrichmentService: widget.enrichmentService,
+                      session: widget.session,
+                      item: item,
+                    ),
                   ),
-                  onTap: () async {
-                    if (_scannerOpen) {
-                      await _closeScanner();
-                    }
-                    if (!mounted) {
-                      return;
-                    }
-                    await Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => ProductDetailPage(
-                          repository: widget.repository,
-                          enrichmentService: widget.enrichmentService,
-                          session: widget.session,
-                          item: item,
-                        ),
-                      ),
-                    );
-                    await _reloadInventoryData();
-                  },
-                ),
-              ),
+                );
+                await _reloadInventoryData();
+              },
             ),
-          );
-        }).toList(),
+          ),
+        ),
       ),
     );
+    return first
+        ? TourTargetAnchor(
+            targetId: AppTourTargetId.inventoryProductsList,
+            child: tile,
+          )
+        : tile;
   }
 
   Widget _buildRecentReadsTab() {
@@ -2054,111 +2084,127 @@ class _InventoryPageState extends State<InventoryPage>
         onRefresh: () async {
           await _reloadInventoryData();
         },
-        child: ListView(
+        child: CustomScrollView(
           controller: controller,
-          padding: EdgeInsets.fromLTRB(
-            context.s(18),
-            context.s(14),
-            context.s(18),
-            context.s(132),
-          ),
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.arrow_back),
-                ),
-                SizedBox(width: context.s(8)),
-                Expanded(
-                  child: _isSearching
-                      ? TourTargetAnchor(
-                          targetId: AppTourTargetId.inventorySearchField,
-                          child: TextField(
-                            controller: _searchController,
-                            autofocus: true,
-                            decoration: InputDecoration(
-                              hintText: context.tr('Filtrar produtos...'),
-                              prefixIcon: Icon(Icons.search),
+          slivers: [
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                context.s(18),
+                context.s(14),
+                context.s(18),
+                0,
+              ),
+              sliver: SliverList.list(
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.arrow_back),
+                      ),
+                      SizedBox(width: context.s(8)),
+                      Expanded(
+                        child: _isSearching
+                            ? TourTargetAnchor(
+                                targetId: AppTourTargetId.inventorySearchField,
+                                child: TextField(
+                                  controller: _searchController,
+                                  autofocus: true,
+                                  decoration: InputDecoration(
+                                    hintText: context.tr('Filtrar produtos...'),
+                                    prefixIcon: Icon(Icons.search),
+                                  ),
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.session.name,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleLarge,
+                                  ),
+                                  SizedBox(height: context.s(3)),
+                                  Text(
+                                    'A contar...',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodyMedium,
+                                  ),
+                                ],
+                              ),
+                      ),
+                      SizedBox(width: context.s(8)),
+                      TourTargetAnchor(
+                        targetId: AppTourTargetId.inventorySearchButton,
+                        child: SizedBox.square(
+                          dimension: context.s(48),
+                          child: IconButton(
+                            tooltip: context.tr('Pesquisar'),
+                            onPressed: _toggleSearch,
+                            icon: Icon(
+                              _isSearching ? Icons.close : Icons.search,
                             ),
                           ),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.session.name,
-                              style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                      TourTargetAnchor(
+                        targetId: AppTourTargetId.inventoryExportButton,
+                        child: SizedBox.square(
+                          dimension: context.s(48),
+                          child: IconButton(
+                            tooltip: context.tr('Exportar dados'),
+                            onPressed: _isExporting ? null : _openExportFlow,
+                            icon: const Icon(Icons.file_download_outlined),
+                          ),
+                        ),
+                      ),
+                      TourTargetAnchor(
+                        targetId: AppTourTargetId.inventoryMenuButton,
+                        child: PopupMenuButton<String>(
+                          onSelected: (value) {
+                            if (value == 'session_settings') {
+                              _openSessionSettingsSheet();
+                            } else if (value == 'delete_session') {
+                              _confirmDeleteSession();
+                            }
+                          },
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(
+                              value: 'session_settings',
+                              child: Text('Definições da sessão'),
                             ),
-                            SizedBox(height: context.s(3)),
-                            Text(
-                              'A contar...',
-                              style: Theme.of(context).textTheme.bodyMedium,
+                            PopupMenuItem(
+                              value: 'delete_session',
+                              child: Text('Apagar sessão'),
                             ),
                           ],
                         ),
-                ),
-                SizedBox(width: context.s(8)),
-                TourTargetAnchor(
-                  targetId: AppTourTargetId.inventorySearchButton,
-                  child: SizedBox.square(
-                    dimension: context.s(48),
-                    child: IconButton(
-                      tooltip: context.tr('Pesquisar'),
-                      onPressed: _toggleSearch,
-                      icon: Icon(_isSearching ? Icons.close : Icons.search),
-                    ),
-                  ),
-                ),
-                TourTargetAnchor(
-                  targetId: AppTourTargetId.inventoryExportButton,
-                  child: SizedBox.square(
-                    dimension: context.s(48),
-                    child: IconButton(
-                      tooltip: context.tr('Exportar dados'),
-                      onPressed: _isExporting ? null : _openExportFlow,
-                      icon: const Icon(Icons.file_download_outlined),
-                    ),
-                  ),
-                ),
-                TourTargetAnchor(
-                  targetId: AppTourTargetId.inventoryMenuButton,
-                  child: PopupMenuButton<String>(
-                    onSelected: (value) {
-                      if (value == 'session_settings') {
-                        _openSessionSettingsSheet();
-                      } else if (value == 'delete_session') {
-                        _confirmDeleteSession();
-                      }
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: 'session_settings',
-                        child: Text('Definições da sessão'),
-                      ),
-                      PopupMenuItem(
-                        value: 'delete_session',
-                        child: Text('Apagar sessão'),
                       ),
                     ],
                   ),
-                ),
-              ],
+                  SizedBox(height: context.s(12)),
+                  _buildFeedbackPanel(),
+                  SizedBox(height: context.s(14)),
+                  _buildSummaryStrip(),
+                  SizedBox(height: context.s(16)),
+                  _buildFilterChips(),
+                  SizedBox(height: context.s(14)),
+                  _buildModeTabs(),
+                  SizedBox(height: context.s(18)),
+                  if (_activeTab != InventoryTab.products)
+                    _buildRecentReadsTab(),
+                ],
+              ),
             ),
-            SizedBox(height: context.s(12)),
-            _buildFeedbackPanel(),
-            SizedBox(height: context.s(14)),
-            _buildSummaryStrip(),
-            SizedBox(height: context.s(16)),
-            _buildFilterChips(),
-            SizedBox(height: context.s(14)),
-            _buildModeTabs(),
-            SizedBox(height: context.s(18)),
             if (_activeTab == InventoryTab.products)
-              _buildProductsTab()
-            else
-              _buildRecentReadsTab(),
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: context.s(18)),
+                sliver: _buildProductsSliver(),
+              ),
+            SliverToBoxAdapter(child: SizedBox(height: context.s(132))),
           ],
         ),
       ),
@@ -2176,84 +2222,100 @@ class _InventoryPageState extends State<InventoryPage>
     final theme = Theme.of(context);
     final last = _events.where((event) => !event.isDeleted).firstOrNull;
     final products = _items.length;
-    return ListView(
+    return CustomScrollView(
       controller: controller,
-      padding: EdgeInsets.fromLTRB(
-        context.s(16),
-        context.s(14),
-        context.s(16),
-        context.s(24),
-      ),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            context.s(16),
+            context.s(14),
+            context.s(16),
+            0,
+          ),
+          sliver: SliverList.list(
+            children: [
+              Row(
                 children: [
-                  Text(
-                    widget.session.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.session.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        AnimatedCount(
+                          '${products == 1 ? '1 produto' : '$products produtos'}'
+                          ' · '
+                          '${_totalBoxes == 1 ? '1 embalagem' : '$_totalBoxes embalagens'}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
                   ),
-                  AnimatedCount(
-                    '${products == 1 ? '1 produto' : '$products produtos'}'
-                    ' · '
-                    '${_totalBoxes == 1 ? '1 embalagem' : '$_totalBoxes embalagens'}',
-                    style: theme.textTheme.bodySmall,
+                  SizedBox(width: context.s(8)),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.inventoryScannerFab,
+                    child: Pressable(
+                      child: FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                          backgroundColor: context.palette.surfaceMuted,
+                          foregroundColor: Theme.of(
+                            context,
+                          ).colorScheme.onSurface,
+                        ),
+                        onPressed: _closeScanner,
+                        icon: const Icon(Icons.close_rounded),
+                        label: const Text('Fechar leitor'),
+                      ),
+                    ),
                   ),
                 ],
               ),
-            ),
-            SizedBox(width: context.s(8)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.inventoryScannerFab,
-              child: Pressable(
-                child: FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 44),
-                    backgroundColor: context.palette.surfaceMuted,
-                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+              SizedBox(height: context.s(12)),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0.08, 0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
                   ),
-                  onPressed: _closeScanner,
-                  icon: const Icon(Icons.close_rounded),
-                  label: const Text('Fechar leitor'),
                 ),
+                layoutBuilder: (current, previous) =>
+                    Stack(children: [...previous, ?current]),
+                child: last == null
+                    ? const _LastReadCard.empty(key: ValueKey('empty'))
+                    : _LastReadCard(
+                        key: ValueKey(last.id),
+                        name: _displayNameFor(last.productCode, last.codeType),
+                        total: _quantityFor(last.productCode, last.codeType),
+                        onUndo: () => _undoRead(last),
+                      ),
               ),
-            ),
-          ],
-        ),
-        SizedBox(height: context.s(12)),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 220),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: SlideTransition(
-              position: Tween(
-                begin: const Offset(0.08, 0),
-                end: Offset.zero,
-              ).animate(animation),
-              child: child,
-            ),
+              SizedBox(height: context.s(18)),
+              Text('Produtos contados', style: theme.textTheme.labelLarge),
+              SizedBox(height: context.s(8)),
+            ],
           ),
-          layoutBuilder: (current, previous) =>
-              Stack(children: [...previous, ?current]),
-          child: last == null
-              ? const _LastReadCard.empty(key: ValueKey('empty'))
-              : _LastReadCard(
-                  key: ValueKey(last.id),
-                  name: _displayNameFor(last.productCode, last.codeType),
-                  total: _quantityFor(last.productCode, last.codeType),
-                  onUndo: () => _undoRead(last),
-                ),
         ),
-        SizedBox(height: context.s(18)),
-        Text('Produtos contados', style: theme.textTheme.labelLarge),
-        SizedBox(height: context.s(8)),
-        _buildProductsTab(),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            context.s(16),
+            0,
+            context.s(16),
+            context.s(24),
+          ),
+          sliver: _buildProductsSliver(),
+        ),
       ],
     );
   }

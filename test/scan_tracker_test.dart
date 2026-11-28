@@ -22,16 +22,28 @@ void main() {
   final t0 = DateTime(2026, 11, 28, 10);
   DateTime at(int ms) => t0.add(Duration(milliseconds: ms));
 
-  test('Data Matrix is ready on the first frame, barcodes on the second', () {
+  test('Data Matrix is ready on the first frame, barcodes on the third', () {
     final tracker = ScanTracker();
     final first = tracker.update([dm('A', 10, 10), ean('560', 200, 10)], at(0));
     expect(first.map((t) => t.raw), ['A']);
-    final second = tracker.update([
-      dm('A', 12, 11),
-      ean('560', 202, 12),
-    ], at(80));
-    expect(second.map((t) => t.raw), ['560']);
-    expect(tracker.update([dm('A', 12, 11)], at(160)), isEmpty);
+    expect(
+      tracker.update([dm('A', 12, 11), ean('560', 202, 12)], at(80)),
+      isEmpty,
+    );
+    final third = tracker.update([ean('560', 203, 12)], at(160));
+    expect(third.map((t) => t.raw), ['560']);
+  });
+
+  test('a different barcode read on top of a tracked one is ignored', () {
+    final tracker = ScanTracker();
+    tracker.update([ean('5601', 100, 100)], at(0));
+    tracker.update([ean('5601', 102, 100)], at(80));
+    final ready = tracker.update([
+      ean('5601', 103, 101),
+      ean('0960', 104, 102), // leitura errada no mesmo sítio
+    ], at(160));
+    expect(ready.map((t) => t.raw), ['5601']);
+    expect(tracker.tracks.map((t) => t.raw), ['5601']);
   });
 
   test('several Data Matrix codes in one frame are tracked separately', () {
@@ -48,6 +60,7 @@ void main() {
   test('two identical barcodes side by side are two boxes', () {
     final tracker = ScanTracker();
     tracker.update([ean('560', 10, 10), ean('560', 10, 300)], at(0));
+    tracker.update([ean('560', 11, 11), ean('560', 11, 301)], at(40));
     final ready = tracker.update([
       ean('560', 12, 12),
       ean('560', 12, 302),
@@ -59,6 +72,7 @@ void main() {
   test('a code that flickers out and back keeps its state', () {
     final tracker = ScanTracker();
     tracker.update([ean('560', 10, 10)], at(0));
+    tracker.update([ean('560', 10, 10)], at(40));
     final ready = tracker.update([ean('560', 10, 10)], at(80));
     tracker.setStatus(ready, TrackedCodeStatus.counted, now: at(80));
     tracker.update([], at(700)); // perdido
@@ -71,10 +85,12 @@ void main() {
   test('the same barcode far away after a while is a new box', () {
     final tracker = ScanTracker();
     tracker.update([ean('560', 10, 10)], at(0));
+    tracker.update([ean('560', 10, 10)], at(40));
     tracker.update([ean('560', 10, 10)], at(80));
     tracker.update([], at(700));
     tracker.update([], at(2500)); // esquecido
     tracker.update([ean('560', 10, 10)], at(2600));
+    tracker.update([ean('560', 10, 10)], at(2640));
     expect(tracker.update([ean('560', 10, 10)], at(2680)), hasLength(1));
   });
 

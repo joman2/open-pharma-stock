@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -58,7 +59,7 @@ class _ScanOverlayState extends State<ScanOverlay>
         track.id,
         () => _AnimatedCode(
           quad: List.of(track.quad),
-          color: _statusColor(track.status),
+          color: scanStatusColor(track.status),
         ),
       );
       code
@@ -104,7 +105,7 @@ class _ScanOverlayState extends State<ScanOverlay>
       final targetOpacity = code.visible ? 1.0 : 0.0;
       code.opacity += (targetOpacity - code.opacity) * fade;
       if ((code.opacity - targetOpacity).abs() > 0.01) moving = true;
-      code.color = Color.lerp(code.color, _statusColor(code.status), fade)!;
+      code.color = Color.lerp(code.color, scanStatusColor(code.status), fade)!;
       if (code.pulse > 0) {
         code.pulse = math.max(0, code.pulse - dt / 0.45);
         moving = true;
@@ -133,7 +134,7 @@ class _ScanOverlayState extends State<ScanOverlay>
   }
 }
 
-Color _statusColor(TrackedCodeStatus status) => switch (status) {
+Color scanStatusColor(TrackedCodeStatus status) => switch (status) {
   TrackedCodeStatus.reading => const Color(0xFFFFFFFF),
   TrackedCodeStatus.needsQuantity => const Color(0xFFFFD166),
   TrackedCodeStatus.counted => const Color(0xFF5CE1A8),
@@ -316,4 +317,35 @@ List<Offset> mapCornersToPreview(
   return [
     for (final c in corners) Offset(dx + c.dx * scale, dy + c.dy * scale),
   ];
+}
+
+/// Etiqueta curta de um código, ex.: "✓ Contada · total 3".
+String scanTrackLabel(TrackedCode track) {
+  final icon = switch (track.status) {
+    TrackedCodeStatus.counted => '✓ ',
+    TrackedCodeStatus.alreadyCounted => '↺ ',
+    TrackedCodeStatus.rejected => '✕ ',
+    TrackedCodeStatus.needsQuantity => '? ',
+    TrackedCodeStatus.reading => '',
+  };
+  final badge = track.badge;
+  return '$icon${_statusLabel(track.status)}${badge == null ? '' : ' · $badge'}';
+}
+
+/// Molduras em JSON para o desenho no browser (cantos em px do ecrã).
+String scanTracksJson(List<TrackedCode> tracks) {
+  String hex(Color c) =>
+      '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+  return jsonEncode([
+    for (final t in tracks)
+      {
+        'id': t.id,
+        'quad': [
+          for (final p in t.quad) [p.dx, p.dy],
+        ],
+        'color': hex(scanStatusColor(t.status)),
+        'label': scanTrackLabel(t),
+        'reading': t.status == TrackedCodeStatus.reading,
+      },
+  ]);
 }

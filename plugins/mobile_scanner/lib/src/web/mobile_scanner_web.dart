@@ -20,11 +20,16 @@ external JSPromise<JSString> _start(
 external void _stop(web.HTMLVideoElement video);
 @JS('opsScannerSetWindow')
 external void _setWindow(web.HTMLVideoElement video, JSString window);
+@JS('opsScannerSetTorch')
+external JSPromise<JSBoolean?> _setTorch(
+    web.HTMLVideoElement video, JSBoolean on);
 
 class MobileScannerWeb extends MobileScannerPlatform {
   static const _viewType = 'open-pharma-stock.mobile-scanner';
   static bool _registered = false;
   static web.HTMLVideoElement? _activeVideo;
+  static web.HTMLDivElement? _activeContainer;
+  TorchState _torchState = TorchState.unavailable;
   final _captures = StreamController<BarcodeCapture?>.broadcast();
   final _torch = StreamController<TorchState>.broadcast();
   final _zoom = StreamController<double>.broadcast();
@@ -35,12 +40,44 @@ class MobileScannerWeb extends MobileScannerPlatform {
   static void registerWith(Registrar registrar) {
     if (!_registered) {
       ui_web.platformViewRegistry.registerViewFactory(_viewType, (_) {
-        return _activeVideo ??=
-            web.document.createElement('video') as web.HTMLVideoElement;
+        return _container();
       });
       _registered = true;
     }
     MobileScannerPlatform.instance = MobileScannerWeb();
+  }
+
+  /// Vídeo e, por cima, a tela onde o bridge desenha as molduras
+  /// (sem passar pelo Flutter, para ficar fluido).
+  static web.HTMLDivElement _container() {
+    final existing = _activeContainer;
+    if (existing != null) return existing;
+    final video = _activeVideo ??=
+        web.document.createElement('video') as web.HTMLVideoElement;
+    final canvas =
+        web.document.createElement('canvas') as web.HTMLCanvasElement;
+    canvas.className = 'ops-scan-overlay';
+    canvas.style
+      ..position = 'absolute'
+      ..left = '0'
+      ..top = '0'
+      ..width = '100%'
+      ..height = '100%'
+      ..pointerEvents = 'none';
+    video.style
+      ..position = 'absolute'
+      ..left = '0'
+      ..top = '0';
+    final container = web.document.createElement('div') as web.HTMLDivElement;
+    container.style
+      ..position = 'relative'
+      ..width = '100%'
+      ..height = '100%'
+      ..overflow = 'hidden';
+    container
+      ..append(video)
+      ..append(canvas);
+    return _activeContainer = container;
   }
 
   @override
@@ -84,7 +121,11 @@ class MobileScannerWeb extends MobileScannerPlatform {
                     (map['videoHeight'] as num).toDouble());
                 final codes = (map['codes'] as List<dynamic>? ?? [map])
                     .cast<Map<String, dynamic>>()
-                    .map((code) => _barcode({...code, 'videoWidth': size.width, 'videoHeight': size.height}))
+                    .map((code) => _barcode({
+                          ...code,
+                          'videoWidth': size.width,
+                          'videoHeight': size.height
+                        }))
                     .whereType<Barcode>()
                     .toList();
                 _captures.add(BarcodeCapture(barcodes: codes, size: size));
@@ -97,8 +138,11 @@ class MobileScannerWeb extends MobileScannerPlatform {
       );
     }
     final started = jsonDecode(result.toDart) as Map<String, dynamic>;
+    _torchState =
+        started['torch'] == true ? TorchState.off : TorchState.unavailable;
+    _torch.add(_torchState);
     return MobileScannerViewAttributes(
-        currentTorchMode: TorchState.unavailable,
+        currentTorchMode: _torchState,
         numberOfCameras: started['numberOfCameras'] as int?,
         size: Size((started['width'] as num).toDouble(),
             (started['height'] as num).toDouble()));
@@ -107,6 +151,7 @@ class MobileScannerWeb extends MobileScannerPlatform {
   @override
   Future<void> stop() async {
     _generation++;
+    if (_torchState == TorchState.on) _torchState = TorchState.off;
     final video = _video;
     if (video != null) _stop(video);
   }
@@ -128,7 +173,20 @@ class MobileScannerWeb extends MobileScannerPlatform {
   }
 
   @override
-  Future<void> toggleTorch() async => _torch.add(TorchState.unavailable);
+  Future<void> toggleTorch() async {
+    final video = _video;
+    if (video == null || _torchState == TorchState.unavailable) {
+      _torch.add(_torchState);
+      return;
+    }
+    final next = _torchState != TorchState.on;
+    final result = (await _setTorch(video, next.toJS).toDart)?.toDart;
+    if (result != null) {
+      _torchState = result ? TorchState.on : TorchState.off;
+    }
+    _torch.add(_torchState);
+  }
+
   @override
   Future<void> resetZoomScale() async => _zoom.add(1);
   @override
