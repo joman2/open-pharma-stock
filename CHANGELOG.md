@@ -14,6 +14,8 @@
 - Custom template export now writes one entry per product (it only wrote the
   first one).
 - Viewport resizes with the Android on-screen keyboard.
+- Sifarma export writes the CNP ("NN" on the box, GS1 AI 714 in the
+  DataMatrix) instead of the GTIN; products read without it keep the EAN-13.
 - Exported files are named after the inventory (e.g. "Prateleira A.txt");
   on the web they used to download with a random name.
 

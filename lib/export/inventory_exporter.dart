@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'file_profile.dart';
 
+import '../core/gs1/gs1_parser.dart';
+
 import '../features/inventory/domain/inventory_repository.dart';
 import '../features/inventory/domain/models.dart';
 import '../features/medication_catalog/application/lookup_hints.dart';
@@ -96,12 +98,36 @@ class InventoryExporter {
   /// Ficheiro de largura fixa (terminal portátil), segundo um perfil.
   /// Sifarma "Leitura de Terminais Portáteis" → separador Ficheiro usa
   /// "Dígitos do Código" 13, "Dígitos da Quantidade" 3, "Código, Quantidade".
+  ///
+  /// O Sifarma identifica o produto pelo CNP (o "NN" de 7 dígitos impresso
+  /// na caixa), que vem no DataMatrix como AI(714). Quando a leitura o
+  /// trouxe, exporta-se o CNP em vez do GTIN.
   Future<String> exportFixedWidth(String sessionId, FileProfile profile) async {
     final items = await repository.listItems(sessionId);
+    final events = await repository.listEventsForSession(sessionId);
+    final cnpByCode = <String, String>{};
+    for (final event in events) {
+      if (event.isDeleted) continue;
+      final cnp = cnpFromRaw(event.raw);
+      if (cnp != null) cnpByCode[event.productCode] = cnp;
+    }
     return formatFixedWidth(
-      items.map((item) => (code: item.productCode, quantity: item.qty)),
+      items.map(
+        (item) => (
+          code: cnpByCode[item.productCode] ?? item.productCode,
+          quantity: item.qty,
+        ),
+      ),
       profile,
     );
+  }
+
+  /// CNP (registo nacional PT, AI 714 do DataMatrix), 7 dígitos.
+  static String? cnpFromRaw(String raw) {
+    final value = Gs1Parser().parse(raw).extras['714'];
+    final digits = value?.replaceAll(RegExp(r'\D'), '');
+    if (digits == null || !RegExp(r'^\d{7}$').hasMatch(digits)) return null;
+    return digits;
   }
 
   /// Uma linha por código, sem separador nem cabeçalho, campos com zeros à

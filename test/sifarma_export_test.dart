@@ -80,6 +80,35 @@ void main() {
     expect(out.split('\n'), hasLength(2));
   });
 
+  test(
+    'Sifarma exports the CNP (NN, AI 714) read from the DataMatrix',
+    () async {
+      final repository = InMemoryInventoryRepository();
+      final session = await repository.createSession('Ritalina');
+      const gs = '\u001d';
+      const dataMatrix =
+          '010426002052125121999JG0C0AG1VNOWW${gs}10401908${gs}17280630'
+          '7143761988';
+      await repository.registerScan(sessionId: session.id, raw: dataMatrix);
+      await repository.registerScan(
+        sessionId: session.id,
+        raw: dataMatrix.replaceFirst('VNOWW', 'VNOXX'),
+      );
+      await repository.registerScan(
+        sessionId: session.id,
+        raw: '5601234567890',
+      );
+      final exporter = InventoryExporter(
+        repository: repository,
+        enrichmentService: createTestEnrichmentService(),
+      );
+      final out = await exporter.exportFixedWidth(session.id, sifarma);
+      expect(out, '0000003761988002\r\n5601234567890001\r\n');
+      expect(InventoryExporter.cnpFromRaw(dataMatrix), '3761988');
+      expect(InventoryExporter.cnpFromRaw('5601234567890'), isNull);
+    },
+  );
+
   test('export file is named after the inventory', () {
     expect(exportFileBaseName('Prateleira A'), 'Prateleira A');
     expect(exportFileBaseName('Frigorífico 2/3: topo?'), 'Frigorífico 23 topo');

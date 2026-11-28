@@ -2522,7 +2522,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
 
   Widget _buildSifarmaSection(BuildContext context) {
     final example = InventoryExporter.formatFixedWidth([
-      (code: '5601234567890', quantity: 2),
+      (code: '3761988', quantity: 2),
     ], _sifarma).trimRight();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2548,7 +2548,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
         ),
         SizedBox(height: context.s(10)),
         Text(
-          'Exemplo (2 embalagens de 5601234567890):',
+          'Exemplo (2 embalagens com NN 3761988):',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         SizedBox(height: context.s(4)),
