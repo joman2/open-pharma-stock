@@ -34,7 +34,7 @@
     states.set(video,s);
     const current=()=>s.active&&states.get(video)===s;
     try {
-      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+      const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
       if(!current()){stream.getTracks().forEach(t=>t.stop());throw new Error('Camera start cancelled.');}
       s.stream=stream;
       const metadata=new Promise((resolve,reject)=>{
@@ -57,7 +57,7 @@
             const w=video.videoWidth,h=video.videoHeight,win=s.window;
             const x=Math.floor(w*win.left),y=Math.floor(h*win.top);
             const cw=Math.max(1,Math.floor(w*(win.right-win.left))),ch=Math.max(1,Math.floor(h*(win.bottom-win.top)));
-            const scale=Math.min(1,960/Math.max(cw,ch));
+            const scale=Math.min(1,1280/Math.max(cw,ch));
             const dw=Math.max(1,Math.round(cw*scale)),dh=Math.max(1,Math.round(ch*scale));
             if(canvas.width!==dw)canvas.width=dw;if(canvas.height!==dh)canvas.height=dh;
             context.drawImage(video,x,y,cw,ch,0,0,dw,dh);
@@ -66,15 +66,18 @@
               s.reject=reject;
               s.worker.onmessage=e=>{s.reject=null;e.data.error?reject(new Error(e.data.error)):resolve(e.data.results);};
               s.worker.onerror=e=>{s.reject=null;reject(new Error(e.message));};
-              s.worker.postMessage({buffer:pixels.data.buffer,width:dw,height:dh,formats:(options.formats||[]).map(n=>formats[n]).filter(Boolean)},[pixels.data.buffer]);
+              s.worker.postMessage({buffer:pixels.data.buffer,width:dw,height:dh,maxSymbols:12,formats:(options.formats||[]).map(n=>formats[n]).filter(Boolean)},[pixels.data.buffer]);
             });
             if(current()){
-              const value=results.map(r=>normalize(r,w,h,{x,y,scaleX:cw/dw,scaleY:ch/dh})).find(Boolean);
-              if(value)callback(JSON.stringify(value));
+              // Todos os códigos da imagem; uma imagem vazia também é enviada
+              // (uma vez) para as molduras saberem que os códigos saíram.
+              const codes=results.map(r=>normalize(r,w,h,{x,y,scaleX:cw/dw,scaleY:ch/dh})).filter(Boolean);
+              if(codes.length||s.lastCount){callback(JSON.stringify({videoWidth:w,videoHeight:h,codes}));}
+              s.lastCount=codes.length;
             }
           }
         } catch(error) {if(current())console.warn('Scanner frame could not be decoded:',error.message);}
-        finally {if(current())s.timer=setTimeout(decode,120);}
+        finally {if(current())s.timer=setTimeout(decode,30);}
       };
       s.timer=setTimeout(decode,0);
       return JSON.stringify({width:video.videoWidth,height:video.videoHeight,torch:false,numberOfCameras:null});

@@ -109,6 +109,44 @@ void main() {
     },
   );
 
+  test('template variables separate CNP, GTIN and the pharmacy code', () {
+    final exporter = InventoryExporter(
+      repository: InMemoryInventoryRepository(),
+      enrichmentService: createTestEnrichmentService(),
+    );
+    InventoryExportRow row(String code, String? cnp) => InventoryExportRow(
+      code: code,
+      cnp: cnp,
+      name: 'X',
+      quantity: 1,
+      expiry: null,
+      lot: null,
+      activeSubstance: null,
+      strength: null,
+      pharmaceuticalForm: null,
+      presentation: null,
+      holder: null,
+      leafletUrl: null,
+      rcmUrl: null,
+      sourceLabel: 'CSV',
+    );
+    final withCnp = exporter.buildTemplateVariables(
+      sessionName: 's',
+      now: DateTime(2026),
+      item: row('04260020521251', '3761988'),
+    );
+    expect(withCnp['cnp'], '3761988');
+    expect(withCnp['gtin'], '4260020521251');
+    expect(withCnp['codigo'], '3761988');
+    final eanOnly = exporter.buildTemplateVariables(
+      sessionName: 's',
+      now: DateTime(2026),
+      item: row('05601234567890', null),
+    );
+    expect(eanOnly['cnp'], '');
+    expect(eanOnly['codigo'], '5601234567890');
+  });
+
   test('export file is named after the inventory', () {
     expect(exportFileBaseName('Prateleira A'), 'Prateleira A');
     expect(exportFileBaseName('Frigorífico 2/3: topo?'), 'Frigorífico 23 topo');

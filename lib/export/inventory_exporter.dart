@@ -122,6 +122,20 @@ class InventoryExporter {
     );
   }
 
+  /// GTIN para mostrar: GTIN-14 com indicador 0 volta a EAN-13; códigos que
+  /// não são GTIN/EAN (CNP, texto) devolvem null.
+  static String? gtinForDisplay(String code) {
+    if (!RegExp(r'^\d+$').hasMatch(code)) return null;
+    if (code.length == 14 && code.startsWith('0')) return code.substring(1);
+    if (code.length == 8 ||
+        code.length == 12 ||
+        code.length == 13 ||
+        code.length == 14) {
+      return code;
+    }
+    return null;
+  }
+
   /// CNP (registo nacional PT, AI 714 do DataMatrix), 7 dígitos.
   static String? cnpFromRaw(String raw) {
     final value = Gs1Parser().parse(raw).extras['714'];
@@ -204,9 +218,18 @@ class InventoryExporter {
     required DateTime now,
     required InventoryExportRow? item,
   }) {
+    final cnp = item?.cnp ?? '';
+    final gtin = item == null ? '' : gtinForDisplay(item.code) ?? '';
+    final pharmacyCode = cnp.isNotEmpty
+        ? cnp
+        : (gtin.isNotEmpty ? gtin : item?.code ?? '');
     return <String, String>{
-      'code': item?.code ?? '',
-      'codigo': item?.code ?? '',
+      // Código para a farmácia: CNP quando a caixa o traz, senão o EAN.
+      'code': pharmacyCode,
+      'codigo': pharmacyCode,
+      'cnp': cnp,
+      'gtin': gtin,
+      'ean': gtin,
       'name': item?.name ?? '',
       'nome': item?.name ?? '',
       'quantity': item?.quantity.toString() ?? '0',
@@ -244,8 +267,11 @@ class InventoryExporter {
     final items = await repository.listItems(sessionId);
     final events = await repository.listEventsForSession(sessionId);
     final latestEventByCode = <String, ScanEvent>{};
+    final cnpByCode = <String, String>{};
     for (final event in events) {
       latestEventByCode[event.productCode] = event;
+      final cnp = event.isDeleted ? null : cnpFromRaw(event.raw);
+      if (cnp != null) cnpByCode[event.productCode] = cnp;
     }
 
     final rows = <InventoryExportRow>[];
@@ -259,6 +285,11 @@ class InventoryExporter {
       rows.add(
         InventoryExportRow(
           code: item.productCode,
+          cnp:
+              cnpByCode[item.productCode] ??
+              (RegExp(r'^\d{7}$').hasMatch(item.productCode)
+                  ? item.productCode
+                  : null),
           name: metadata?.displayName ?? item.productCode,
           quantity: item.qty,
           expiry: _formatExpiry(event?.expiry),
@@ -338,6 +369,7 @@ class InventoryExporter {
 class InventoryExportRow {
   const InventoryExportRow({
     required this.code,
+    this.cnp,
     required this.name,
     required this.quantity,
     required this.expiry,
@@ -352,7 +384,11 @@ class InventoryExportRow {
     required this.sourceLabel,
   });
 
+  /// Código lido e guardado (GTIN-14, EAN-8, CNP ou texto).
   final String code;
+
+  /// CNP (NN da caixa, 7 dígitos) quando a leitura o trouxe.
+  final String? cnp;
   final String name;
   final int quantity;
   final String? expiry;

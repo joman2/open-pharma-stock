@@ -62,7 +62,7 @@ class MobileScannerEngine implements ScannerEngine {
     } else {
       for (final barcode in capture.barcodes) {
         final rawValue = barcode.rawValue;
-        final formatHint = _formatHint(barcode.format);
+        final formatHint = MobileScannerEngine.formatHint(barcode.format);
         final displayValue = _debugValue(rawValue);
         final inScanWindow = barcode.inScanWindow;
 
@@ -212,7 +212,7 @@ class MobileScannerEngine implements ScannerEngine {
     }
   }
 
-  String _formatHint(BarcodeFormat format) {
+  static String formatHint(BarcodeFormat format) {
     switch (format) {
       case BarcodeFormat.dataMatrix:
         return 'DATA_MATRIX';

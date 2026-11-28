@@ -16,6 +16,16 @@
 - Viewport resizes with the Android on-screen keyboard.
 - Sifarma export writes the CNP ("NN" on the box, GS1 AI 714 in the
   DataMatrix) instead of the GTIN; products read without it keep the EAN-13.
+- Scanner reads several codes at once (whole preview, up to 12 per frame) and
+  follows each one with its own animated frame that shows its state:
+  reading, counted, already counted (same serial), needs a quantity, or not
+  recognised.
+- Repeated barcodes ask in plain words: "Este produto já tem N. Juntar mais?"
+  with "Sim, juntar" or "Não, foi engano"; identical boxes side by side are
+  offered together.
+- Custom template variables: `{{cnp}}`, `{{gtin}}`, and `{{codigo}}` (CNP when
+  the box has it, otherwise the EAN).
+- "Vibrar na leitura" now vibrates.
 - Exported files are named after the inventory (e.g. "Prateleira A.txt");
   on the web they used to download with a random name.
 

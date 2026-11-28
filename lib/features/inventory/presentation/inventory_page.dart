@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:ui' show lerpDouble;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -25,6 +24,8 @@ import '../../../export/inventory_exporter.dart';
 import '../../../export/inventory_export_file_store.dart';
 import '../../../scanner/mobile_scanner_engine.dart';
 import '../../../scanner/scanner_engine.dart';
+import 'scanner/scan_overlay.dart';
+import 'scanner/scan_tracker.dart';
 import '../../../l10n/localized_text.dart';
 import '../../medication_catalog/application/lookup_hints.dart';
 import '../../medication_catalog/data/catalog_csv_importer.dart';
@@ -117,22 +118,22 @@ class _InventoryPageState extends State<InventoryPage>
   ScannerVisualState _scannerVisualState = ScannerVisualState.searching;
   String _scannerStatusTitle = 'A procurar';
   String _scannerFeedbackText = '';
-  Rect? _trackedCodeRect;
-  _TrackedBarcodeLock? _trackedBarcodeLock;
+  final ScanTracker _tracker = ScanTracker();
+  final List<TrackedCode> _pendingLinear = [];
+  Timer? _linearSettleTimer;
+  Future<void> _scanJobs = Future.value();
   late final ValueNotifier<_ScannerOverlayViewState> _scannerOverlay;
   Timer? _scannerStatusResetTimer;
   Timer? _drawerPersistTimer;
   VoidCallback? _cameraControllerListener;
-  DateTime? _lastOverlayMetricAt;
   DateTime? _scannerStatusHoldUntil;
-  int _overlayUpdateCount = 0;
 
   static const Duration _scannerStartTimeout = kIsWeb
       ? Duration(seconds: 30)
       : Duration(milliseconds: 1200);
-  static const int _trackingMissFramesToDrop = 3;
-  static const Duration _trackingLostTimeout = Duration(milliseconds: 260);
-  static const double _trackedRectDeltaThreshold = 0.5;
+
+  /// Tempo para juntar caixas iguais que entram juntas na imagem.
+  static const Duration _linearSettleDelay = Duration(milliseconds: 280);
 
   @override
   void didChangeDependencies() {
@@ -193,7 +194,6 @@ class _InventoryPageState extends State<InventoryPage>
         title: _scannerStatusTitle,
         modeHint: _modeHelperLabel,
         feedbackText: _scannerFeedbackText,
-        trackedRect: _trackedCodeRect,
       ),
     );
     _bindEngine();
@@ -373,6 +373,8 @@ class _InventoryPageState extends State<InventoryPage>
     _unregisterTourActions();
     _scannerStatusResetTimer?.cancel();
     _drawerPersistTimer?.cancel();
+    _linearSettleTimer?.cancel();
+    _tracker.dispose();
     _cameraControllerListener?.call();
     _subscription?.cancel();
     unawaited(_engine.stop());
@@ -432,6 +434,7 @@ class _InventoryPageState extends State<InventoryPage>
 
   Future<void> _pauseScannerForLifecycle() async {
     _pausedByLifecycle = true;
+    _tracker.clear();
     await _engine.stop();
     if (!mounted) {
       return;
@@ -734,8 +737,6 @@ class _InventoryPageState extends State<InventoryPage>
     setState(() {
       _scanMode = mode;
       _autoTorchAttempted = false;
-      _trackedCodeRect = null;
-      _trackedBarcodeLock = null;
     });
     _setScannerVisualState(
       _isPaused || _pausedByLifecycle
@@ -773,14 +774,16 @@ class _InventoryPageState extends State<InventoryPage>
           .fold<int>(0, (total, item) => total + item.qty);
       var requestedTotal = existingQuantity + 1;
       if (!isDataMatrix && existingQuantity > 0) {
-        final selectedTotal = await _resolveRepeatedBarcodeTotal(
-          result.raw,
-          existingQuantity,
+        final toAdd = await _askBarcodeQuantity(
+          name: _displayNameFor(normalized.productCode, normalized.codeType),
+          code: result.raw,
+          alreadyCounted: existingQuantity,
+          inView: 1,
         );
-        if (selectedTotal == null) {
+        if (toAdd == null) {
           return;
         }
-        requestedTotal = selectedTotal;
+        requestedTotal = existingQuantity + toAdd;
       }
       final additions = isDataMatrix
           ? 1
@@ -975,19 +978,6 @@ class _InventoryPageState extends State<InventoryPage>
     }
   }
 
-  Future<int?> _resolveRepeatedBarcodeTotal(String raw, int currentQuantity) {
-    return showModalBottomSheet<int>(
-      context: context,
-      backgroundColor: Theme.of(context).cardColor,
-      isDismissible: true,
-      builder: (context) => _BarcodeQuantitySheet(
-        code: raw,
-        currentQuantity: currentQuantity,
-        onConfirm: (value) => Navigator.of(context).pop(value),
-      ),
-    );
-  }
-
   Future<void> _openSessionSettingsSheet() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1102,13 +1092,12 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted || !started) {
       return;
     }
+    _tracker.clear();
     setState(() {
       _scannerOpen = true;
       _isPaused = false;
       _pausedByLifecycle = false;
       _autoTorchAttempted = false;
-      _trackedCodeRect = null;
-      _trackedBarcodeLock = null;
     });
     _setScannerVisualState(
       ScannerVisualState.searching,
@@ -1119,6 +1108,10 @@ class _InventoryPageState extends State<InventoryPage>
 
   Future<void> _closeScanner() async {
     await _engine.stop();
+    _linearSettleTimer?.cancel();
+    _linearSettleTimer = null;
+    _pendingLinear.clear();
+    _tracker.clear();
     if (!mounted) {
       return;
     }
@@ -1127,8 +1120,6 @@ class _InventoryPageState extends State<InventoryPage>
       _isPaused = false;
       _pausedByLifecycle = false;
       _autoTorchAttempted = false;
-      _trackedCodeRect = null;
-      _trackedBarcodeLock = null;
     });
     _publishScannerOverlay();
   }
@@ -1410,415 +1401,284 @@ class _InventoryPageState extends State<InventoryPage>
     return const SizedBox.shrink();
   }
 
-  void _handleScannerCapture(
-    BarcodeCapture capture,
-    Size previewSize,
-    Rect scanWindow,
-  ) {
+  // ---------------------------------------------------------------------------
+  // Leitura contínua de vários códigos.
+  //
+  // Cada imagem da câmara passa pelo [ScanTracker], que segue todos os
+  // códigos visíveis. Quando um código fica estável:
+  // - Data Matrix: regista logo (o número de série evita contar a mesma
+  //   embalagem duas vezes);
+  // - código de barras: espera um instante para juntar caixas iguais que
+  //   estejam lado a lado; se houver mais de uma, ou se o produto já tinha
+  //   sido contado, pergunta quantas embalagens são.
+  // ---------------------------------------------------------------------------
+
+  void _onCapture(BarcodeCapture capture, Size previewSize) {
     if (!mounted || _isPaused || _pausedByLifecycle || !_scannerOpen) {
       return;
     }
-    final now = DateTime.now();
-    final textureSize = capture.size == Size.zero
+    final texture = capture.size == Size.zero
         ? (_cameraController?.value.size ?? Size.zero)
         : capture.size;
-    final candidates = _resolveTrackedCandidates(
-      capture,
-      previewSize,
-      textureSize,
-      scanWindow,
-    );
-    final selected = _selectTrackedCandidate(candidates, scanWindow);
-    final nextTrackedRect = _updateTrackedLock(selected, now);
-    if (_hasMaterialRectChange(_trackedCodeRect, nextTrackedRect)) {
-      _trackedCodeRect = nextTrackedRect;
-      _publishScannerOverlay();
-      _recordOverlayMetrics(now);
-    }
-    if (_isRegistering) {
-      return;
-    }
-    if (selected?.hasReadableRawValue == true) {
-      _setScannerVisualState(
-        ScannerVisualState.detected,
-        title: 'Detetado',
-        feedback: 'Mantenha o código dentro da moldura.',
-        keepFor: const Duration(milliseconds: 700),
-      );
-      return;
-    }
-    if (candidates.isEmpty &&
-        _scannerVisualState == ScannerVisualState.detected) {
-      _setScannerVisualState(
-        ScannerVisualState.searching,
-        title: 'A procurar',
-        feedback: '',
-      );
-    }
-  }
-
-  List<_TrackedBarcodeCandidate> _resolveTrackedCandidates(
-    BarcodeCapture capture,
-    Size previewSize,
-    Size textureSize,
-    Rect scanWindow,
-  ) {
-    final candidates = <_TrackedBarcodeCandidate>[];
+    final detections = <CodeDetection>[];
     for (final barcode in capture.barcodes) {
-      final rect = _mapTrackedBarcodeToPreviewRect(
-        barcode: barcode,
-        previewSize: previewSize,
-        textureSize: textureSize,
-      );
-      if (rect == null) {
+      final raw = barcode.rawValue;
+      if (raw == null || raw.isEmpty || !barcode.inScanWindow) {
         continue;
       }
-      final roiOverlap = _rectOverlapRatio(rect, scanWindow);
-      if (!barcode.inScanWindow && barcode.track == null) {
-        continue;
-      }
-      candidates.add(
-        _TrackedBarcodeCandidate(
-          barcode: barcode,
-          rect: rect,
-          roiOverlap: roiOverlap,
-          nativeTrack: barcode.track,
+      final quad = barcode.corners.length >= 4 && texture != Size.zero
+          ? mapCornersToPreview(barcode.corners, texture, previewSize)
+          : _fallbackQuad(previewSize);
+      detections.add(
+        CodeDetection(
+          raw: raw,
+          format: MobileScannerEngine.formatHint(barcode.format),
+          quad: quad,
         ),
       );
     }
-    return candidates;
-  }
-
-  _TrackedBarcodeCandidate? _selectTrackedCandidate(
-    List<_TrackedBarcodeCandidate> candidates,
-    Rect scanWindow,
-  ) {
-    if (candidates.isEmpty) {
-      return null;
-    }
-    final primaryNative = candidates
-        .where((candidate) => candidate.hasNativeTrack)
-        .fold<_TrackedBarcodeCandidate?>(null, (best, candidate) {
-          if (best == null) {
-            return candidate;
-          }
-          final bestConfidence = best.nativeTrack?.confidence ?? 0;
-          final candidateConfidence = candidate.nativeTrack?.confidence ?? 0;
-          if (candidateConfidence != bestConfidence) {
-            return candidateConfidence > bestConfidence ? candidate : best;
-          }
-          final bestFrames = best.nativeTrack?.stableFrames ?? 0;
-          final candidateFrames = candidate.nativeTrack?.stableFrames ?? 0;
-          if (candidateFrames != bestFrames) {
-            return candidateFrames > bestFrames ? candidate : best;
-          }
-          return candidate.roiOverlap > best.roiOverlap ? candidate : best;
-        });
-    if (primaryNative != null) {
-      return primaryNative;
-    }
-    final lock = _trackedBarcodeLock;
-    if (lock != null) {
-      _TrackedBarcodeCandidate? best;
-      var bestScore = double.negativeInfinity;
-      for (final candidate in candidates) {
-        final score = _continuityScore(candidate, lock, scanWindow);
-        if (score > bestScore) {
-          bestScore = score;
-          best = candidate;
-        }
-      }
-      if (best != null && bestScore > 120) {
-        return best;
+    final ready = _tracker.update(detections, DateTime.now());
+    _publishScannerHeadline();
+    for (final track in ready) {
+      if (track.isDataMatrix) {
+        _enqueueScanJob(() => _registerDataMatrix(track));
+      } else {
+        _pendingLinear.add(track);
+        _linearSettleTimer ??= Timer(_linearSettleDelay, _flushPendingLinear);
       }
     }
-
-    _TrackedBarcodeCandidate? best;
-    var bestScore = double.negativeInfinity;
-    for (final candidate in candidates) {
-      final score = _acquisitionScore(candidate, scanWindow);
-      if (score > bestScore) {
-        bestScore = score;
-        best = candidate;
-      }
-    }
-    return best;
   }
 
-  bool _hasMaterialRectChange(Rect? current, Rect? next) {
-    if (current == null || next == null) {
-      return current != next;
-    }
-    return (current.left - next.left).abs() > _trackedRectDeltaThreshold ||
-        (current.top - next.top).abs() > _trackedRectDeltaThreshold ||
-        (current.width - next.width).abs() > _trackedRectDeltaThreshold ||
-        (current.height - next.height).abs() > _trackedRectDeltaThreshold;
-  }
-
-  Rect? _mapTrackedBarcodeToPreviewRect({
-    required Barcode barcode,
-    required Size previewSize,
-    required Size textureSize,
-  }) {
-    final track = barcode.track;
-    final trackedCorners = track?.corners ?? barcode.corners;
-    final trackedRect = track?.rect ?? Rect.zero;
-    if (textureSize == Size.zero) {
-      return null;
-    }
-    final coverScale = max(
-      previewSize.width / textureSize.width,
-      previewSize.height / textureSize.height,
+  List<Offset> _fallbackQuad(Size previewSize) {
+    final rect = Rect.fromCenter(
+      center: previewSize.center(Offset.zero),
+      width: previewSize.width * 0.5,
+      height: previewSize.width * 0.2,
     );
-    final scaleX = coverScale;
-    final scaleY = coverScale;
-    final dx = (previewSize.width - textureSize.width * coverScale) / 2;
-    final dy = (previewSize.height - textureSize.height * coverScale) / 2;
-    Rect? cornersRect;
-    if (trackedCorners.length >= 4) {
-      final mapped = trackedCorners
-          .map(
-            (corner) =>
-                Offset(dx + (corner.dx * scaleX), dy + (corner.dy * scaleY)),
-          )
-          .toList();
-      final left = mapped
-          .map((corner) => corner.dx)
-          .reduce((a, b) => a < b ? a : b);
-      final top = mapped
-          .map((corner) => corner.dy)
-          .reduce((a, b) => a < b ? a : b);
-      final right = mapped
-          .map((corner) => corner.dx)
-          .reduce((a, b) => a > b ? a : b);
-      final bottom = mapped
-          .map((corner) => corner.dy)
-          .reduce((a, b) => a > b ? a : b);
-      cornersRect = Rect.fromLTRB(left, top, right, bottom);
+    return [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft];
+  }
+
+  void _publishScannerHeadline() {
+    if (_isRegistering) {
+      return;
     }
-    Rect? nativeRect;
-    if (track != null && trackedRect != Rect.zero) {
-      nativeRect = Rect.fromLTRB(
-        dx + (trackedRect.left * scaleX),
-        dy + (trackedRect.top * scaleY),
-        dx + (trackedRect.right * scaleX),
-        dy + (trackedRect.bottom * scaleY),
+    final visible = _tracker.tracks.length;
+    if (visible == 0) {
+      if (_scannerVisualState == ScannerVisualState.detected) {
+        _setScannerVisualState(
+          ScannerVisualState.searching,
+          title: 'A procurar',
+          feedback: '',
+        );
+      }
+      return;
+    }
+    _setScannerVisualState(
+      ScannerVisualState.detected,
+      title: visible == 1 ? '1 código à vista' : '$visible códigos à vista',
+      feedback: '',
+    );
+  }
+
+  void _enqueueScanJob(Future<void> Function() job) {
+    _scanJobs = _scanJobs.then((_) async {
+      if (!mounted || !_scannerOpen) {
+        return;
+      }
+      try {
+        await job();
+      } catch (error) {
+        _scannerLog('scan_job_failed $error');
+      }
+    });
+  }
+
+  void _flushPendingLinear() {
+    _linearSettleTimer = null;
+    final pending = List.of(_pendingLinear);
+    _pendingLinear.clear();
+    final byRaw = <String, List<TrackedCode>>{};
+    for (final track in pending) {
+      byRaw.putIfAbsent(track.raw, () => []).add(track);
+    }
+    for (final entry in byRaw.entries) {
+      _enqueueScanJob(() => _registerLinear(entry.key, entry.value));
+    }
+  }
+
+  int _quantityFor(String productCode, String codeType) => _items
+      .where(
+        (item) => item.productCode == productCode && item.codeType == codeType,
+      )
+      .fold<int>(0, (total, item) => total + item.qty);
+
+  String _displayNameFor(String productCode, String codeType) =>
+      _resolutionForCode(
+        productCode,
+        codeType,
+      )?.medication?.entry.displayName ??
+      productCode;
+
+  Future<void> _registerDataMatrix(TrackedCode track) async {
+    final outcome = await widget.repository.registerScan(
+      sessionId: widget.session.id,
+      raw: track.raw,
+      formatHint: track.format,
+    );
+    if (!mounted) {
+      return;
+    }
+    if (outcome.wasDuplicateSerial) {
+      _tracker.setStatus([track], TrackedCodeStatus.alreadyCounted);
+      _setScannerVisualState(
+        ScannerVisualState.error,
+        title: 'Embalagem já contada',
+        feedback: 'O mesmo número de série já foi lido nesta sessão.',
+        keepFor: const Duration(milliseconds: 1400),
       );
+      await _readFeedback(success: false);
+      return;
     }
-    final anchorRect = cornersRect ?? nativeRect;
-    if (anchorRect == null || anchorRect.width <= 0 || anchorRect.height <= 0) {
-      return null;
+    final event = outcome.event;
+    if (event == null) {
+      _tracker.setStatus([track], TrackedCodeStatus.rejected);
+      await _readFeedback(success: false);
+      return;
     }
-    // Linear decoders may expose only the scan line, not the bar height.
-    // Give that line a compact visual target instead of a full-preview frame.
-    final framed =
-        barcode.format != BarcodeFormat.dataMatrix && anchorRect.height < 12
-        ? Rect.fromCenter(
-            center: anchorRect.center,
-            width: anchorRect.width + 12,
-            height: (anchorRect.width * 0.35).clamp(28.0, 88.0),
-          )
-        : anchorRect.inflate(5);
-    return framed.intersect(Offset.zero & previewSize);
-  }
-
-  // ignore: unused_element
-  Rect? _mapBarcodeSizeRect({
-    required Barcode barcode,
-    required double scaleX,
-    required double scaleY,
-    required Offset center,
-  }) {
-    if (barcode.size == Size.zero) {
-      return null;
-    }
-    final width = barcode.size.width * scaleX;
-    final height = barcode.size.height * scaleY;
-    if (width <= 0 || height <= 0) {
-      return null;
-    }
-    return Rect.fromCenter(center: center, width: width, height: height);
-  }
-
-  // ignore: unused_element
-  Rect _expandTrackedRect(Rect rect) {
-    final horizontalPadding = _scanMode == ScanMode.dataMatrix
-        ? (rect.width * 0.03).clamp(3.0, 8.0)
-        : (rect.width * 0.05).clamp(8.0, 16.0);
-    final verticalPadding = _scanMode == ScanMode.dataMatrix
-        ? (rect.height * 0.03).clamp(3.0, 8.0)
-        : (rect.height * 0.08).clamp(5.0, 14.0);
-    final expanded = Rect.fromLTRB(
-      rect.left - horizontalPadding,
-      rect.top - verticalPadding,
-      rect.right + horizontalPadding,
-      rect.bottom + verticalPadding,
+    _applyAcceptedScans([event]);
+    final total = _quantityFor(event.productCode, event.codeType);
+    _tracker.setStatus(
+      [track],
+      TrackedCodeStatus.counted,
+      badge: 'total $total',
     );
-    if (expanded.width < 28 || expanded.height < 28) {
-      return rect;
-    }
-    return expanded;
+    _announceRead(event, added: 1, total: total);
+    await _readFeedback(success: true);
   }
 
-  // ignore: unused_element
-  Rect _squareTrackedRect({
-    required Offset center,
-    required List<double> widths,
-    required List<double> heights,
-  }) {
-    final minWidth = widths.reduce(min);
-    final minHeight = heights.reduce(min);
-    final side = max(minWidth, minHeight).clamp(22.0, 240.0);
-    return Rect.fromCenter(center: center, width: side, height: side);
-  }
-
-  Rect? _updateTrackedLock(_TrackedBarcodeCandidate? selected, DateTime now) {
-    if (selected == null) {
-      final current = _trackedBarcodeLock;
-      if (current == null) {
-        return null;
+  Future<void> _registerLinear(String raw, List<TrackedCode> tracks) async {
+    final format = tracks.first.format;
+    final normalized = normalizeScan(raw, formatHint: format);
+    final existing = _quantityFor(normalized.productCode, normalized.codeType);
+    var additions = tracks.length;
+    if (existing > 0 || tracks.length > 1) {
+      _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity);
+      _isRegistering = true;
+      int? toAdd;
+      try {
+        toAdd = await _askBarcodeQuantity(
+          name: _displayNameFor(normalized.productCode, normalized.codeType),
+          code: raw,
+          alreadyCounted: existing,
+          inView: tracks.length,
+        );
+      } finally {
+        _isRegistering = false;
       }
-      final missedFrames = current.missedFrames + 1;
-      if (missedFrames >= _trackingMissFramesToDrop ||
-          now.difference(current.lastSeenAt) > _trackingLostTimeout) {
-        _trackedBarcodeLock = null;
-        return null;
+      if (!mounted) {
+        return;
       }
-      _trackedBarcodeLock = current.copyWith(missedFrames: missedFrames);
-      return current.rect;
+      if (toAdd == null || toAdd <= 0) {
+        _tracker.setStatus(
+          tracks,
+          TrackedCodeStatus.alreadyCounted,
+          badge: 'total $existing',
+        );
+        _setScannerVisualState(
+          ScannerVisualState.searching,
+          title: 'A procurar',
+          feedback: 'Nada alterado',
+        );
+        return;
+      }
+      additions = toAdd.clamp(1, 999);
     }
-
-    if (selected.hasNativeTrack) {
-      final nativeTrack = selected.nativeTrack!;
-      _trackedBarcodeLock = _TrackedBarcodeLock(
-        identity: selected.identity,
-        rect: selected.rect,
-        lastSeenAt: now,
-        stableFrames: nativeTrack.stableFrames,
-        missedFrames: 0,
-        roiOverlap: selected.roiOverlap,
+    final events = <ScanEvent>[];
+    for (var index = 0; index < additions; index += 1) {
+      final outcome = await widget.repository.registerScan(
+        sessionId: widget.session.id,
+        raw: raw,
+        formatHint: format,
       );
-      return selected.rect;
+      final event = outcome.event;
+      if (event != null) {
+        events.add(event);
+      }
     }
-
-    final current = _trackedBarcodeLock;
-    final identity = selected.identity;
-    final continuedTarget =
-        current != null &&
-        (current.identity == identity ||
-            _rectIou(current.rect, selected.rect) > 0.38);
-    final stableFrames = continuedTarget ? current.stableFrames + 1 : 1;
-    final smoothed = _smoothTrackedRect(
-      current?.rect,
-      selected.rect,
-      stableFrames: stableFrames,
+    if (!mounted) {
+      return;
+    }
+    if (events.isEmpty) {
+      _tracker.setStatus(tracks, TrackedCodeStatus.rejected);
+      _setScannerVisualState(
+        ScannerVisualState.error,
+        title: 'Código não reconhecido',
+        feedback: 'A leitura não produziu um registo válido.',
+        keepFor: const Duration(seconds: 2),
+      );
+      await _readFeedback(success: false);
+      return;
+    }
+    _applyAcceptedScans(events);
+    final total = existing + events.length;
+    _tracker.setStatus(
+      tracks,
+      TrackedCodeStatus.counted,
+      badge: events.length > 1
+          ? '+${events.length} · total $total'
+          : 'total $total',
     );
-    _trackedBarcodeLock = _TrackedBarcodeLock(
-      identity: identity,
-      rect: smoothed,
-      lastSeenAt: now,
-      stableFrames: stableFrames,
-      missedFrames: 0,
-      roiOverlap: selected.roiOverlap,
-    );
-    return smoothed;
+    _announceRead(events.last, added: events.length, total: total);
+    await _readFeedback(success: true);
   }
 
-  Rect _smoothTrackedRect(
-    Rect? current,
-    Rect next, {
-    required int stableFrames,
+  void _announceRead(
+    ScanEvent event, {
+    required int added,
+    required int total,
   }) {
-    if (current == null) {
-      return next;
-    }
-    final centerDistance = (current.center - next.center).distance;
-    final widthDelta = (current.width - next.width).abs() / next.width;
-    final heightDelta = (current.height - next.height).abs() / next.height;
-    final sizeDelta = widthDelta > heightDelta ? widthDelta : heightDelta;
-    final factor = centerDistance > 84 || sizeDelta > 0.42 ? 0.6 : 0.25;
-    return Rect.fromLTRB(
-      lerpDouble(current.left, next.left, factor)!,
-      lerpDouble(current.top, next.top, factor)!,
-      lerpDouble(current.right, next.right, factor)!,
-      lerpDouble(current.bottom, next.bottom, factor)!,
+    final name = _displayNameFor(event.productCode, event.codeType);
+    _setScannerVisualState(
+      ScannerVisualState.read,
+      title: added > 1 ? '+$added · $name' : name,
+      feedback: 'Total: $total',
+      keepFor: const Duration(milliseconds: 1400),
     );
+    unawaited(_refreshResolutions(triggerBackground: true));
   }
 
-  double _acquisitionScore(
-    _TrackedBarcodeCandidate candidate,
-    Rect scanWindow,
-  ) {
-    final area = candidate.rect.width * candidate.rect.height;
-    final distance = (candidate.rect.center - scanWindow.center).distance;
-    return (candidate.roiOverlap * 520) + (area * 0.018) - (distance * 1.1);
+  Future<void> _readFeedback({required bool success}) async {
+    final settings = _settings?.value;
+    if (settings?.vibrateOnRead ?? false) {
+      if (success) {
+        unawaited(HapticFeedback.lightImpact());
+      } else {
+        unawaited(HapticFeedback.heavyImpact());
+      }
+    }
+    if (success && (settings?.soundOnRead ?? true)) {
+      await _soundPlayer.playScanAccepted();
+    }
   }
 
-  double _continuityScore(
-    _TrackedBarcodeCandidate candidate,
-    _TrackedBarcodeLock lock,
-    Rect scanWindow,
-  ) {
-    final iou = _rectIou(candidate.rect, lock.rect);
-    final distance = (candidate.rect.center - lock.rect.center).distance;
-    final area = candidate.rect.width * candidate.rect.height;
-    final identityBonus = candidate.identity == lock.identity ? 220.0 : 0.0;
-    return (iou * 900) +
-        (candidate.roiOverlap * 180) +
-        identityBonus +
-        (area * 0.012) -
-        (distance * 1.35) -
-        ((candidate.rect.center - scanWindow.center).distance * 0.3);
-  }
-
-  double _rectIou(Rect a, Rect b) {
-    final intersection = a.intersect(b);
-    if (intersection.isEmpty) {
-      return 0;
-    }
-    final intersectionArea = intersection.width * intersection.height;
-    final unionArea =
-        (a.width * a.height) + (b.width * b.height) - intersectionArea;
-    if (unionArea <= 0) {
-      return 0;
-    }
-    return intersectionArea / unionArea;
-  }
-
-  double _rectOverlapRatio(Rect rect, Rect roi) {
-    final overlap = rect.intersect(roi);
-    if (overlap.isEmpty) {
-      return 0;
-    }
-    final rectArea = rect.width * rect.height;
-    if (rectArea <= 0) {
-      return 0;
-    }
-    return (overlap.width * overlap.height) / rectArea;
-  }
-
-  void _recordOverlayMetrics(DateTime now) {
-    if (!kDebugMode) {
-      return;
-    }
-    _overlayUpdateCount += 1;
-    final last = _lastOverlayMetricAt;
-    if (last == null) {
-      _lastOverlayMetricAt = now;
-      return;
-    }
-    final elapsed = now.difference(last);
-    if (elapsed < const Duration(seconds: 2)) {
-      return;
-    }
-    final rate = (_overlayUpdateCount * 1000) / elapsed.inMilliseconds;
-    _scannerLog(
-      'overlay_updates=${rate.toStringAsFixed(1)}/s '
-      'tracked=${_trackedBarcodeLock != null} '
-      'stableFrames=${_trackedBarcodeLock?.stableFrames ?? 0}',
+  Future<int?> _askBarcodeQuantity({
+    required String name,
+    required String code,
+    required int alreadyCounted,
+    required int inView,
+  }) {
+    return showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: Theme.of(context).cardColor,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => _BarcodeQuantitySheet(
+        name: name,
+        code: code,
+        alreadyCounted: alreadyCounted,
+        inView: inView,
+      ),
     );
-    _overlayUpdateCount = 0;
-    _lastOverlayMetricAt = now;
   }
 
   void _publishScannerOverlay() {
@@ -1827,7 +1687,6 @@ class _InventoryPageState extends State<InventoryPage>
       title: _scannerStatusTitle,
       modeHint: _modeHelperLabel,
       feedbackText: _scannerFeedbackText,
-      trackedRect: _trackedCodeRect,
     );
     if (_scannerOverlay.value == next) {
       return;
@@ -1852,7 +1711,8 @@ class _InventoryPageState extends State<InventoryPage>
     return LayoutBuilder(
       builder: (context, constraints) {
         final layoutSize = Size(constraints.maxWidth, constraints.maxHeight);
-        final scanWindow = _scanWindowForMode(layoutSize);
+        // Lê tudo o que se vê na pré-visualização (vários códigos de uma vez).
+        final scanWindow = Offset.zero & layoutSize;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -1860,10 +1720,7 @@ class _InventoryPageState extends State<InventoryPage>
               borderRadius: BorderRadius.circular(18),
               child: MobileScanner(
                 controller: _cameraController!,
-                onDetect: (capture) {
-                  _handleScannerCapture(capture, layoutSize, scanWindow);
-                  mobileEngine.handleDetect(capture);
-                },
+                onDetect: (capture) => _onCapture(capture, layoutSize),
                 scanWindow: scanWindow,
                 errorBuilder: (context, error, child) {
                   return Center(
@@ -1878,15 +1735,17 @@ class _InventoryPageState extends State<InventoryPage>
                 },
               ),
             ),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: ScanOverlay(tracker: _tracker),
+            ),
             ValueListenableBuilder<_ScannerOverlayViewState>(
               valueListenable: _scannerOverlay,
               builder: (context, overlay, child) {
                 return _ScannerOverlay(
-                  scanWindow: scanWindow,
-                  trackedRect: overlay.trackedRect,
-                  mode: _scanMode,
                   visualState: overlay.visualState,
                   title: overlay.title,
+                  feedback: overlay.feedbackText,
                 );
               },
             ),
@@ -1894,16 +1753,6 @@ class _InventoryPageState extends State<InventoryPage>
           ],
         );
       },
-    );
-  }
-
-  Rect _scanWindowForMode(Size layoutSize) {
-    final width = layoutSize.width * 0.9;
-    final height = min(layoutSize.height * 0.72, width * 0.7);
-    return Rect.fromCenter(
-      center: layoutSize.center(Offset.zero),
-      width: width,
-      height: height,
     );
   }
 
@@ -2384,7 +2233,9 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
   bool _isLoading = true;
 
   static const _variables = [
-    ('code', 'Código'),
+    ('codigo', 'Código (CNP ou EAN)'),
+    ('cnp', 'CNP'),
+    ('gtin', 'GTIN/EAN'),
     ('name', 'Nome'),
     ('quantity', 'Qtd'),
     ('lot', 'Lote'),
@@ -3187,13 +3038,12 @@ class _FilterChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.warning = false,
-    this.compact = false,
   });
 
   final String label;
   final bool selected;
   final bool warning;
-  final bool compact;
+
   final VoidCallback onTap;
 
   @override
@@ -3213,10 +3063,7 @@ class _FilterChip extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Ink(
-        padding: EdgeInsets.symmetric(
-          horizontal: compact ? 12 : 16,
-          vertical: compact ? 8 : 10,
-        ),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
           color: background,
           borderRadius: BorderRadius.circular(12),
@@ -3325,14 +3172,12 @@ class _ScannerOverlayViewState {
     required this.title,
     required this.modeHint,
     required this.feedbackText,
-    required this.trackedRect,
   });
 
   final ScannerVisualState visualState;
   final String title;
   final String modeHint;
   final String feedbackText;
-  final Rect? trackedRect;
 
   @override
   bool operator ==(Object other) {
@@ -3340,33 +3185,28 @@ class _ScannerOverlayViewState {
         other.visualState == visualState &&
         other.title == title &&
         other.modeHint == modeHint &&
-        other.feedbackText == feedbackText &&
-        other.trackedRect == trackedRect;
+        other.feedbackText == feedbackText;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(visualState, title, modeHint, feedbackText, trackedRect);
+  int get hashCode => Object.hash(visualState, title, modeHint, feedbackText);
 }
 
+/// Faixa de estado no topo da câmara (o que está à vista ou a última
+/// leitura). As molduras dos códigos são desenhadas por [ScanOverlay].
 class _ScannerOverlay extends StatelessWidget {
   const _ScannerOverlay({
-    required this.scanWindow,
-    required this.trackedRect,
-    required this.mode,
     required this.visualState,
     required this.title,
+    required this.feedback,
   });
 
-  final Rect scanWindow;
-  final Rect? trackedRect;
-  final ScanMode mode;
   final ScannerVisualState visualState;
   final String title;
+  final String feedback;
 
   @override
   Widget build(BuildContext context) {
-    final highlightRect = trackedRect;
     final accent = switch (visualState) {
       ScannerVisualState.searching => Colors.white,
       ScannerVisualState.detected => const Color(0xFF8BD7FF),
@@ -3375,292 +3215,57 @@ class _ScannerOverlay extends StatelessWidget {
       ScannerVisualState.paused => Colors.white70,
       ScannerVisualState.error => const Color(0xFFFF8A80),
     };
+    final icon = switch (visualState) {
+      ScannerVisualState.read => Icons.check_circle_rounded,
+      ScannerVisualState.error => Icons.error_outline_rounded,
+      ScannerVisualState.paused => Icons.pause_circle_outline_rounded,
+      ScannerVisualState.detected => Icons.center_focus_strong_rounded,
+      _ => Icons.qr_code_scanner_rounded,
+    };
     return IgnorePointer(
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.18),
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: 0.26),
-                  ],
-                ),
-              ),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Padding(
+          // À direita fica o botão da lanterna.
+          padding: const EdgeInsets.fromLTRB(6, 6, 118, 6),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: accent.withValues(alpha: 0.7)),
             ),
-          ),
-          if (highlightRect != null)
-            Positioned.fill(
-              child: TweenAnimationBuilder<Rect?>(
-                tween: RectTween(end: highlightRect),
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 110),
-                curve: Curves.easeOutCubic,
-                builder: (context, rect, child) => CustomPaint(
-                  painter: _ScannerOverlayPainter(
-                    rect: rect ?? highlightRect,
-                    accent: accent,
-                    borderRadius: _trackedBorderRadius(highlightRect),
-                    tracked: true,
-                  ),
-                ),
-              ),
-            ),
-          Positioned(
-            left: 4,
-            right: 4,
-            top: 4,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.36),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+            child: Row(
+              children: [
+                Icon(icon, color: accent, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
                     title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: Theme.of(
                       context,
                     ).textTheme.titleSmall?.copyWith(color: Colors.white),
                   ),
+                ),
+                if (feedback.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    feedback,
+                    maxLines: 1,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  BorderRadius _trackedBorderRadius(Rect rect) {
-    final minSide = min(rect.width, rect.height);
-    final radius = mode == ScanMode.dataMatrix
-        ? (minSide * 0.12).clamp(6.0, 12.0)
-        : (minSide * 0.08).clamp(4.0, 8.0);
-    return BorderRadius.circular(radius);
-  }
-}
-
-// ignore: unused_element
-class _ScannerModeControlsBar extends StatelessWidget {
-  const _ScannerModeControlsBar({
-    required this.scanMode,
-    required this.onModeChanged,
-    required this.torchButton,
-  });
-
-  final ScanMode scanMode;
-  final ValueChanged<ScanMode> onModeChanged;
-  final Widget torchButton;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.36),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TourTargetAnchor(
-                    targetId: AppTourTargetId.inventoryScannerModeDataMatrix,
-                    child: _FilterChip(
-                      label: 'Data Matrix',
-                      selected: scanMode == ScanMode.dataMatrix,
-                      compact: true,
-                      onTap: () => onModeChanged(ScanMode.dataMatrix),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: TourTargetAnchor(
-                    targetId: AppTourTargetId.inventoryScannerModeBarcode,
-                    child: _FilterChip(
-                      label: 'Barras',
-                      selected: scanMode == ScanMode.barcodes,
-                      compact: true,
-                      onTap: () => onModeChanged(ScanMode.barcodes),
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        torchButton,
-      ],
-    );
-  }
-}
-
-// ignore: unused_element
-class _ScannerStatusHint extends StatelessWidget {
-  const _ScannerStatusHint({
-    required this.feedbackText,
-    required this.hintText,
-    required this.visualState,
-  });
-
-  final String feedbackText;
-  final String hintText;
-  final ScannerVisualState visualState;
-
-  @override
-  Widget build(BuildContext context) {
-    final feedbackColor = switch (visualState) {
-      ScannerVisualState.error => const Color(0xFFFFB4AB),
-      ScannerVisualState.read => const Color(0xFFB9F6D3),
-      ScannerVisualState.reading => const Color(0xFFFFE08A),
-      ScannerVisualState.detected => Colors.white70,
-      ScannerVisualState.paused => Colors.white60,
-      _ => Colors.white70,
-    };
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 40),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (feedbackText.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: Text(
-                  feedbackText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: feedbackColor),
-                ),
-              ),
-            Text(
-              hintText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: Colors.white70),
-            ),
-          ],
-        ),
       ),
-    );
-  }
-}
-
-class _ScannerOverlayPainter extends CustomPainter {
-  const _ScannerOverlayPainter({
-    required this.rect,
-    required this.accent,
-    required this.borderRadius,
-    required this.tracked,
-  });
-
-  final Rect rect;
-  final Color accent;
-  final BorderRadius borderRadius;
-  final bool tracked;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rrect = borderRadius.toRRect(rect);
-    if (tracked) {
-      canvas.drawRRect(rrect, Paint()..color = accent.withValues(alpha: 0.12));
-    }
-    final glowPaint = Paint()
-      ..color = accent.withValues(alpha: 0.18)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 7
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
-    final borderPaint = Paint()
-      ..color = accent
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6;
-    canvas.drawRRect(rrect, glowPaint);
-    canvas.drawRRect(rrect, borderPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _ScannerOverlayPainter oldDelegate) {
-    return oldDelegate.tracked != tracked ||
-        oldDelegate.rect != rect ||
-        oldDelegate.accent != accent ||
-        oldDelegate.borderRadius != borderRadius;
-  }
-}
-
-class _TrackedBarcodeCandidate {
-  const _TrackedBarcodeCandidate({
-    required this.barcode,
-    required this.rect,
-    required this.roiOverlap,
-    required this.nativeTrack,
-  });
-
-  final Barcode barcode;
-  final Rect rect;
-  final double roiOverlap;
-  final BarcodeTrack? nativeTrack;
-
-  String get identity => barcode.rawValue?.isNotEmpty == true
-      ? barcode.rawValue!
-      : nativeTrack?.id.isNotEmpty == true
-      ? nativeTrack!.id
-      : '${barcode.format.name}:${rect.center.dx.round()}:${rect.center.dy.round()}';
-
-  bool get hasReadableRawValue => barcode.rawValue?.isNotEmpty == true;
-  bool get hasNativeTrack => nativeTrack != null;
-}
-
-class _TrackedBarcodeLock {
-  const _TrackedBarcodeLock({
-    required this.identity,
-    required this.rect,
-    required this.lastSeenAt,
-    required this.stableFrames,
-    required this.missedFrames,
-    required this.roiOverlap,
-  });
-
-  final String identity;
-  final Rect rect;
-  final DateTime lastSeenAt;
-  final int stableFrames;
-  final int missedFrames;
-  final double roiOverlap;
-
-  _TrackedBarcodeLock copyWith({
-    Rect? rect,
-    DateTime? lastSeenAt,
-    int? stableFrames,
-    int? missedFrames,
-    double? roiOverlap,
-  }) {
-    return _TrackedBarcodeLock(
-      identity: identity,
-      rect: rect ?? this.rect,
-      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
-      stableFrames: stableFrames ?? this.stableFrames,
-      missedFrames: missedFrames ?? this.missedFrames,
-      roiOverlap: roiOverlap ?? this.roiOverlap,
     );
   }
 }
@@ -3703,136 +3308,114 @@ class _SessionSettingsSheetState extends State<_SessionSettingsSheet> {
   );
 }
 
+/// Pergunta simples quando um código de barras se repete:
+/// "Já tem 3. Juntar mais?" — ou foi engano (lida a mesma caixa).
+/// Devolve quantas embalagens juntar (0 ou null = não mexer).
 class _BarcodeQuantitySheet extends StatefulWidget {
   const _BarcodeQuantitySheet({
+    required this.name,
     required this.code,
-    required this.currentQuantity,
-    required this.onConfirm,
+    required this.alreadyCounted,
+    required this.inView,
   });
 
+  final String name;
   final String code;
-  final int currentQuantity;
-  final ValueChanged<int> onConfirm;
+  final int alreadyCounted;
+  final int inView;
 
   @override
   State<_BarcodeQuantitySheet> createState() => _BarcodeQuantitySheetState();
 }
 
 class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
-  late final TextEditingController _controller;
+  late int _add = max(1, widget.inView);
 
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: '${widget.currentQuantity + 1}');
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  String _boxes(int n) => n == 1 ? '1 embalagem' : '$n embalagens';
 
   @override
   Widget build(BuildContext context) {
-    final codePreview = widget.code.length > 24
-        ? '${widget.code.substring(0, 24)}…'
-        : widget.code;
+    final theme = Theme.of(context);
+    final base = widget.alreadyCounted;
+    final isRepeat = base > 0;
+    final question = isRepeat
+        ? 'Este produto já tem ${_boxes(base)}.\nJuntar mais?'
+        : 'Há ${widget.inView} caixas iguais na câmara.\nContar quantas?';
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
-          context.s(18),
           context.s(20),
-          context.s(18),
-          context.s(24),
+          0,
+          context.s(20),
+          context.s(20) + MediaQuery.viewInsetsOf(context).bottom,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              context.trFormat(r'São $count embalagens?', {
-                'count': widget.currentQuantity + 1,
-              }),
-              style: Theme.of(context).textTheme.titleLarge,
+              widget.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium,
             ),
             SizedBox(height: context.s(6)),
-            Text(codePreview, style: Theme.of(context).textTheme.bodySmall),
-            SizedBox(height: context.s(16)),
-            TextField(
-              controller: _controller,
-              keyboardType: TextInputType.number,
-              autofocus: false,
-              decoration: InputDecoration(
-                labelText: context.tr('Total de embalagens'),
-                hintText: '${widget.currentQuantity + 1}',
-              ),
-            ),
-            SizedBox(height: context.s(14)),
-            Wrap(
-              spacing: context.s(8),
-              runSpacing: context.s(8),
-              children: [3, 4, 5, 10]
-                  .where((value) => value >= widget.currentQuantity)
-                  .map(
-                    (value) => _QuickQtyChip(
-                      value: value,
-                      onTap: () => _controller.text = '$value',
-                    ),
-                  )
-                  .toList(),
-            ),
-            SizedBox(height: context.s(20)),
+            Text(question, style: theme.textTheme.titleLarge),
+            SizedBox(height: context.s(18)),
             Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('É a mesma embalagem'),
+                IconButton.filledTonal(
+                  tooltip: 'Menos uma',
+                  iconSize: 32,
+                  onPressed: _add > 1 ? () => setState(() => _add -= 1) : null,
+                  icon: const Icon(Icons.remove_rounded),
+                ),
+                SizedBox(
+                  width: context.s(110),
+                  child: Text(
+                    '+$_add',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.displayMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-                SizedBox(width: context.s(12)),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: () {
-                      final parsed = int.tryParse(_controller.text.trim());
-                      if (parsed == null || parsed < widget.currentQuantity) {
-                        return;
-                      }
-                      widget.onConfirm(
-                        parsed.clamp(widget.currentQuantity, 999),
-                      );
-                    },
-                    child: const Text('Confirmar total'),
-                  ),
+                IconButton.filledTonal(
+                  tooltip: 'Mais uma',
+                  iconSize: 32,
+                  onPressed: _add < 999
+                      ? () => setState(() => _add += 1)
+                      : null,
+                  icon: const Icon(Icons.add_rounded),
                 ),
               ],
             ),
+            Text(
+              'Fica com ${_boxes(base + _add)}',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleMedium,
+            ),
+            SizedBox(height: context.s(20)),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+              onPressed: () => Navigator.of(context).pop(_add),
+              icon: const Icon(Icons.add_circle_outline_rounded),
+              label: Text(isRepeat ? 'Sim, juntar $_add' : 'Contar $_add'),
+            ),
+            SizedBox(height: context.s(10)),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+              onPressed: () => Navigator.of(context).pop(isRepeat ? 0 : 1),
+              icon: Icon(
+                isRepeat ? Icons.undo_rounded : Icons.looks_one_outlined,
+              ),
+              label: Text(
+                isRepeat ? 'Não, foi engano (fica com $base)' : 'Contar só 1',
+              ),
+            ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _QuickQtyChip extends StatelessWidget {
-  const _QuickQtyChip({required this.value, required this.onTap});
-
-  final int value;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Ink(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: context.palette.surfaceMuted,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(context.trFormat(r'x$value', {'value': value})),
       ),
     );
   }

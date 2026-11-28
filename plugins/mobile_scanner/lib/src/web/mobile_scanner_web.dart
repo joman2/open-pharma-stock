@@ -75,12 +75,14 @@ class MobileScannerWeb extends MobileScannerPlatform {
               ((JSString value) {
                 if (generation != _generation) return;
                 final map = jsonDecode(value.toDart) as Map<String, dynamic>;
-                final barcode = _barcode(map);
-                if (barcode != null)
-                  _captures.add(BarcodeCapture(
-                      barcodes: [barcode],
-                      size: Size((map['videoWidth'] as num).toDouble(),
-                          (map['videoHeight'] as num).toDouble())));
+                final size = Size((map['videoWidth'] as num).toDouble(),
+                    (map['videoHeight'] as num).toDouble());
+                final codes = (map['codes'] as List<dynamic>? ?? [map])
+                    .cast<Map<String, dynamic>>()
+                    .map((code) => _barcode({...code, 'videoWidth': size.width, 'videoHeight': size.height}))
+                    .whereType<Barcode>()
+                    .toList();
+                _captures.add(BarcodeCapture(barcodes: codes, size: size));
               }).toJS)
           .toDart;
     } catch (error) {
