@@ -101,7 +101,7 @@ class ScanTracker extends ChangeNotifier {
   /// estáveis agora e ainda não foram tratados.
   List<TrackedCode> update(List<CodeDetection> detections, DateTime now) {
     final matched = <TrackedCode>{};
-    for (final detection in detections) {
+    for (final detection in _dedupe(detections)) {
       final quad = normalizeQuad(
         detection.quad,
         linear: !detection.isDataMatrix,
@@ -195,6 +195,26 @@ class ScanTracker extends ChangeNotifier {
     _tracks.clear();
     _ghosts.clear();
     notifyListeners();
+  }
+
+  /// O mesmo código lido duas vezes no mesmo sítio da mesma imagem (o
+  /// leitor às vezes devolve-o em dobro, sobretudo rodado) é uma só caixa.
+  /// Duas caixas iguais lado a lado ficam afastadas e contam as duas.
+  List<CodeDetection> _dedupe(List<CodeDetection> detections) {
+    final kept = <CodeDetection>[];
+    for (final detection in detections) {
+      if (detection.quad.length < 4) continue;
+      final center = quadCenter(detection.quad);
+      final size = quadSize(detection.quad);
+      final duplicate = kept.any(
+        (other) =>
+            other.raw == detection.raw &&
+            (quadCenter(other.quad) - center).distance <
+                math.max(size, quadSize(other.quad)) * 0.6,
+      );
+      if (!duplicate) kept.add(detection);
+    }
+    return kept;
   }
 
   bool _conflictsWithTracked(CodeDetection detection, Offset center) {

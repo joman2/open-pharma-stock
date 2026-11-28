@@ -33,3 +33,15 @@ test('native detector results keep corners in video pixels', () => {
   assert.equal(v.format, 'EAN13');
   assert.deepEqual(v.corners[2], {x:3,y:4});
 });
+
+test('noisy corners become a stable upright rectangle', () => {
+  const {rectFromQuad} = require('../web/scanner_bridge.js');
+  // canto de baixo "desviado" (como no leitor nativo): continua retângulo
+  const r = rectFromQuad([[0,0],[100,2],[104,30],[0,28]]);
+  assert.ok(Math.abs(r.angle) < 0.05);
+  assert.ok(Math.abs(r.w - 102) < 2);
+  assert.ok(Math.abs(r.h - 28.5) < 2);
+  // código de pernas para o ar não roda 180°
+  const flipped = rectFromQuad([[100,30],[0,30],[0,0],[100,0]]);
+  assert.ok(Math.abs(flipped.angle) < 0.01);
+});

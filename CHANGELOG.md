@@ -41,8 +41,12 @@
 - Barcodes count only after 3 matching reads, and a different barcode read
   on top of one already tracked is ignored (no phantom products).
 - Product lists build only the visible cards.
-- The web build uses WebAssembly (skwasm renderer, multi-threaded) with an
-  automatic JavaScript fallback: `flutter build web --wasm ...`.
+- Frames are upright rectangles (center, size, angle smoothed separately),
+  move ahead by the decode latency using each code's speed, and disappear as
+  soon as codes leave the view; duplicate reads of one code in a frame merge.
+- Opening and closing the reader slides the camera in and out; the camera
+  starts behind the animation.
+- WebAssembly (skwasm) was tried and reverted: it garbled text on Android.
 - Motion across the app: smoother sheets, press feedback on buttons, animated
   counts, highlight on products that just changed, fade/slide page changes.
 - Exported files are named after the inventory (e.g. "Prateleira A.txt");

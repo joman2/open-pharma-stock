@@ -190,7 +190,9 @@
             }
             // Também se envia (uma vez) a imagem vazia, para as molduras
             // saberem que os códigos saíram de vista.
-            if (current() && (codes.length || s.lastCount)) {
+            // Todas as imagens são enviadas (vazias também), para a app tirar
+            // as molduras logo que os códigos saem de vista.
+            if (current()) {
               callback(JSON.stringify({videoWidth: w, videoHeight: h, engine: s.detector ? 'native' : 'zxing', codes}));
             }
             s.lastCount = codes.length;
@@ -199,6 +201,7 @@
             s.frames.push(now);
             while (s.frames.length && now - s.frames[0] > 1000) s.frames.shift();
             overlay.stats = `${s.detector ? 'nativo' : 'zxing'} · ${s.frames.length}/s · ${Math.round(s.decodeMs)} ms`;
+            overlay.latencyMs = s.decodeMs + 16;
           }
         } catch (error) {
           if (current()) console.warn('Scanner frame could not be decoded:', error.message);
@@ -243,8 +246,22 @@
     let list;
     try { list = JSON.parse(json); } catch (_) { return; }
     const seen = new Set();
+    const now = performance.now();
     for (const t of list) {
       seen.add(t.id);
+      t.at = now;
+      t.rect = rectFromQuad(t.quad);
+      // Velocidade do código (px/s), para desenhar onde ele já está agora e
+      // não onde estava quando a imagem foi lida.
+      const prev = overlay.targets.get(t.id);
+      t.vx = 0; t.vy = 0;
+      if (prev) {
+        const dt = Math.max(0.03, (now - prev.at) / 1000);
+        const vx = (t.rect.cx - prev.rect.cx) / dt, vy = (t.rect.cy - prev.rect.cy) / dt;
+        const jump = Math.hypot(t.rect.cx - prev.rect.cx, t.rect.cy - prev.rect.cy) > Math.max(t.rect.w, t.rect.h) * 1.5;
+        t.vx = jump ? 0 : vx * 0.6 + (prev.vx || 0) * 0.4;
+        t.vy = jump ? 0 : vy * 0.6 + (prev.vy || 0) * 0.4;
+      }
       overlay.targets.set(t.id, t);
     }
     for (const id of [...overlay.targets.keys()]) if (!seen.has(id)) overlay.targets.delete(id);
@@ -256,25 +273,41 @@
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   };
 
-  const roundedQuad = (ctx, q, radius) => {
-    ctx.beginPath();
-    for (let i = 0; i < 4; i++) {
-      const prev = q[(i + 3) % 4], cur = q[i], next = q[(i + 1) % 4];
-      const d1 = Math.hypot(prev[0] - cur[0], prev[1] - cur[1]) || 1;
-      const d2 = Math.hypot(next[0] - cur[0], next[1] - cur[1]) || 1;
-      const r = Math.min(radius, d1 / 3, d2 / 3);
-      const a = [cur[0] + (prev[0] - cur[0]) / d1 * r, cur[1] + (prev[1] - cur[1]) / d1 * r];
-      const b = [cur[0] + (next[0] - cur[0]) / d2 * r, cur[1] + (next[1] - cur[1]) / d2 * r];
-      if (i === 0) ctx.moveTo(a[0], a[1]); else ctx.lineTo(a[0], a[1]);
-      ctx.quadraticCurveTo(cur[0], cur[1], b[0], b[1]);
-    }
-    ctx.closePath();
+  // Retângulo orientado (centro, largura, altura, ângulo) a partir dos 4
+  // cantos. A moldura é sempre um retângulo: cantos com ruído deixam de a
+  // deformar (losangos), e o ângulo fica entre -90° e 90° (sem piruetas).
+  const rectFromQuad = q => {
+    const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4;
+    const cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
+    const top = [q[1][0] - q[0][0], q[1][1] - q[0][1]];
+    const bottom = [q[2][0] - q[3][0], q[2][1] - q[3][1]];
+    let angle = Math.atan2(top[1] + bottom[1], top[0] + bottom[0]);
+    if (angle > Math.PI / 2) angle -= Math.PI;
+    if (angle <= -Math.PI / 2) angle += Math.PI;
+    const w = (Math.hypot(...top) + Math.hypot(...bottom)) / 2;
+    const h = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
+    return {cx, cy, w, h, angle};
   };
 
-  const inflate = (q, by) => {
-    const cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
-    return q.map(([x, y]) => { const d = Math.hypot(x - cx, y - cy) || 1; return [x + (x - cx) / d * by, y + (y - cy) / d * by]; });
+  const angleDelta = (from, to) => {
+    let d = to - from;
+    while (d > Math.PI / 2) d -= Math.PI;
+    while (d <= -Math.PI / 2) d += Math.PI;
+    return d;
   };
+
+  const rectPath = (ctx, r, pad, radius) => {
+    ctx.save();
+    ctx.translate(r.cx, r.cy);
+    ctx.rotate(r.angle);
+    ctx.beginPath();
+    const w = r.w + pad * 2, h = r.h + pad * 2;
+    if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(radius, w / 3, h / 3));
+    else ctx.rect(-w / 2, -h / 2, w, h);
+    ctx.restore();
+  };
+
+
 
   function startOverlayLoop() {
     if (overlay.raf) return;
@@ -298,23 +331,33 @@
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const follow = 1 - Math.exp(-dt / 0.05);
+    const follow = 1 - Math.exp(-dt / 0.045);
+    // Atraso da leitura (s): a moldura adianta-se esse tempo no movimento.
+    const latency = Math.min(0.2, (overlay.latencyMs || 60) / 1000);
+    const resize = 1 - Math.exp(-dt / 0.12);
     const fade = 1 - Math.exp(-dt / 0.09);
+    const now = performance.now();
     let busy = false;
+    // Segurança: um alvo sem notícias há 700 ms já não está à vista.
+    for (const [id, t] of overlay.targets) if (now - t.at > 700) overlay.targets.delete(id);
     for (const [id, t] of overlay.targets) {
-      let c = overlay.shown.get(id);
-      if (!c) { c = {quad: t.quad.map(p => [...p]), rgb: hexToRgb(t.color), alpha: 0, pulse: 0, label: t.label}; overlay.shown.set(id, c); }
-      c.target = t;
+      if (!overlay.shown.has(id)) overlay.shown.set(id, {rect: {...t.rect}, rgb: hexToRgb(t.color), alpha: 0, pulse: 0, label: t.label, reading: t.reading});
     }
     for (const [id, c] of overlay.shown) {
       const t = overlay.targets.get(id);
       const visible = !!t;
       if (t) {
-        for (let i = 0; i < 4; i++) {
-          c.quad[i][0] += (t.quad[i][0] - c.quad[i][0]) * follow;
-          c.quad[i][1] += (t.quad[i][1] - c.quad[i][1]) * follow;
-          if (Math.abs(t.quad[i][0] - c.quad[i][0]) + Math.abs(t.quad[i][1] - c.quad[i][1]) > 0.5) busy = true;
-        }
+        const r = c.rect, g = t.rect;
+        const ahead = Math.min(0.25, (now - t.at) / 1000 + latency);
+        const gx = g.cx + (t.vx || 0) * ahead, gy = g.cy + (t.vy || 0) * ahead;
+        const dx = gx - r.cx, dy = gy - r.cy;
+        r.cx += dx * follow;
+        r.cy += dy * follow;
+        r.w += (g.w - r.w) * resize;
+        r.h += (g.h - r.h) * resize;
+        const da = angleDelta(r.angle, g.angle);
+        if (Math.abs(da) > 0.03) r.angle += da * resize;
+        if (Math.abs(dx) + Math.abs(dy) > 0.5 || Math.abs(g.w - r.w) + Math.abs(g.h - r.h) > 0.5) busy = true;
         const rgb = hexToRgb(t.color);
         for (let k = 0; k < 3; k++) c.rgb[k] += (rgb[k] - c.rgb[k]) * fade;
         if (t.label !== c.label) { if (!t.reading) c.pulse = 1; c.label = t.label; }
@@ -325,26 +368,27 @@
       if (!visible && c.alpha < 0.02) { overlay.shown.delete(id); continue; }
       if (c.pulse > 0) { c.pulse = Math.max(0, c.pulse - dt / 0.45); busy = true; }
       const color = a => `rgba(${c.rgb[0] | 0},${c.rgb[1] | 0},${c.rgb[2] | 0},${a})`;
-      const q = inflate(c.quad, 7);
-      ctx.lineJoin = 'round';
-      roundedQuad(ctx, q, 8);
+      const r = c.rect;
+      rectPath(ctx, r, 7, 8);
       ctx.fillStyle = color((c.reading ? 0.06 : 0.16) * c.alpha);
       ctx.fill();
       ctx.lineWidth = c.reading ? 2 : 3;
       ctx.strokeStyle = color((c.reading ? 0.75 : 1) * c.alpha);
       ctx.stroke();
       if (c.pulse > 0) {
-        roundedQuad(ctx, inflate(q, 14 * (1 - c.pulse)), 10);
+        rectPath(ctx, r, 7 + 14 * (1 - c.pulse), 10);
         ctx.lineWidth = 3;
         ctx.strokeStyle = color(0.7 * c.pulse * c.alpha);
         ctx.stroke();
       }
+      const halfH = (Math.abs(r.w * Math.sin(r.angle)) + Math.abs(r.h * Math.cos(r.angle))) / 2 + 7;
+      const q = [[r.cx, r.cy - halfH], [r.cx, r.cy + halfH]];
       // Etiqueta por cima do código (ou por baixo, junto ao topo).
       ctx.font = '600 12px system-ui, Roboto, sans-serif';
       const text = c.label || '';
       const tw = ctx.measureText(text).width + 16, th = 22;
-      const top = Math.min(...q.map(p => p[1])), bottom = Math.max(...q.map(p => p[1]));
-      const cx = q.reduce((sum, p) => sum + p[0], 0) / 4;
+      const top = q[0][1], bottom = q[1][1];
+      const cx = r.cx;
       let x = Math.max(4, Math.min(w - tw - 4, cx - tw / 2));
       let y = top - th - 6;
       if (y < 60) y = bottom + 6;
@@ -367,5 +411,5 @@
     else setTimeout(startOverlayLoop, 250);
   }
 
-  if (typeof module !== 'undefined') module.exports = {roi, normalize, normalizeNative, visibleRegion, resumeIfPaused};
+  if (typeof module !== 'undefined') module.exports = {roi, normalize, normalizeNative, visibleRegion, resumeIfPaused, rectFromQuad};
 })(globalThis);

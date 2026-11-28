@@ -104,4 +104,12 @@ void main() {
     expect((quad[3] - quad[0]).distance, closeTo(64, 0.1));
     expect(quadCenter(quad), const Offset(100, 50));
   });
+
+  test('the same code read twice at the same spot is one box', () {
+    final tracker = ScanTracker();
+    for (var i = 0; i < 3; i++) {
+      tracker.update([ean('560', 100, 100), ean('560', 108, 104)], at(i * 40));
+    }
+    expect(tracker.visibleWithRaw('560'), hasLength(1));
+  });
 }

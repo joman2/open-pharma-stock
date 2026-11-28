@@ -87,7 +87,7 @@ class InventoryPage extends StatefulWidget {
 }
 
 class _InventoryPageState extends State<InventoryPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final List<InventoryItem> _items = [];
   final List<ScanEvent> _events = [];
   final SoundPlayer _soundPlayer = SoundPlayer();
@@ -120,6 +120,13 @@ class _InventoryPageState extends State<InventoryPage>
   String _scannerStatusTitle = 'A procurar';
   String _scannerFeedbackText = '';
   final ScanTracker _tracker = ScanTracker();
+
+  /// Abre/fecha a câmara a deslizar (0 = fechada, 1 = aberta).
+  late final AnimationController _scannerReveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+    reverseDuration: const Duration(milliseconds: 260),
+  );
   final List<TrackedCode> _pendingLinear = [];
   Timer? _linearSettleTimer;
   Future<void> _scanJobs = Future.value();
@@ -379,6 +386,7 @@ class _InventoryPageState extends State<InventoryPage>
     _scannerStatusResetTimer?.cancel();
     _linearSettleTimer?.cancel();
     _tracker.dispose();
+    _scannerReveal.dispose();
     _cameraControllerListener?.call();
     _subscription?.cancel();
     unawaited(_engine.stop());
@@ -1083,16 +1091,12 @@ class _InventoryPageState extends State<InventoryPage>
     }
   }
 
+  /// A câmara desliza logo para o ecrã; o vídeo aparece quando arrancar.
   Future<void> _openScanner() async {
     if (_scannerOpen || _startingScanner) {
       return;
     }
     _startingScanner = true;
-    final started = await _startScannerEngine();
-    _startingScanner = false;
-    if (!mounted || !started) {
-      return;
-    }
     _tracker.clear();
     setState(() {
       _scannerOpen = true;
@@ -1102,12 +1106,34 @@ class _InventoryPageState extends State<InventoryPage>
     });
     _setScannerVisualState(
       ScannerVisualState.searching,
+      title: 'A abrir a câmara',
+      feedback: '',
+    );
+    unawaited(_scannerReveal.forward());
+    final started = await _startScannerEngine();
+    _startingScanner = false;
+    if (!mounted) {
+      return;
+    }
+    if (!started) {
+      await _scannerReveal.reverse();
+      if (mounted) {
+        setState(() => _scannerOpen = false);
+      }
+      return;
+    }
+    _setScannerVisualState(
+      ScannerVisualState.searching,
       title: 'A procurar',
       feedback: '',
     );
   }
 
+  /// A câmara recolhe a deslizar e só depois desliga.
   Future<void> _closeScanner() async {
+    if (_scannerOpen && mounted) {
+      await _scannerReveal.reverse();
+    }
     await _engine.stop();
     _linearSettleTimer?.cancel();
     _linearSettleTimer = null;
@@ -2038,21 +2064,8 @@ class _InventoryPageState extends State<InventoryPage>
     _tourController?.markPageVisible(AppTourPage.inventory);
     return Scaffold(
       body: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 320),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: Tween(
-              begin: const Offset(0, 0.04),
-              end: Offset.zero,
-            ).animate(animation),
-            child: child,
-          ),
-        ),
+        // Sem cruzamento entre ecrãs: o movimento é a câmara a deslizar.
+        duration: Duration.zero,
         child: _scannerOpen
             ? KeyedSubtree(
                 key: const ValueKey('scanner'),
@@ -2338,51 +2351,64 @@ class _InventoryPageState extends State<InventoryPage>
           final cameraHeight = constraints.maxHeight * _cameraFraction;
           return Column(
             children: [
-              SizedBox(
-                height: cameraHeight,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ColoredBox(
-                        color: Colors.black,
-                        child: _buildCameraPreview(),
-                      ),
-                      Positioned(
-                        top: 8,
-                        left: 8,
-                        right: 8,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child:
-                                  ValueListenableBuilder<
-                                    _ScannerOverlayViewState
-                                  >(
-                                    valueListenable: _scannerOverlay,
-                                    builder: (context, overlay, child) {
-                                      return _ScannerOverlay(
-                                        visualState: overlay.visualState,
-                                        title: overlay.title,
-                                        feedback: overlay.feedbackText,
-                                      );
-                                    },
-                                  ),
-                            ),
-                            const SizedBox(width: 8),
-                            TourTargetAnchor(
-                              targetId:
-                                  AppTourTargetId.inventoryScannerTorchButton,
-                              child: _TorchButton(
-                                controller: _cameraController,
-                                scannerOpen: _scannerOpen,
-                              ),
-                            ),
-                          ],
+              AnimatedBuilder(
+                animation: _scannerReveal,
+                builder: (context, child) {
+                  final t = Curves.easeOutCubic.transform(_scannerReveal.value);
+                  return ClipRect(
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      heightFactor: t,
+                      child: Opacity(opacity: t, child: child),
+                    ),
+                  );
+                },
+                child: SizedBox(
+                  height: cameraHeight,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(
+                          color: Colors.black,
+                          child: _buildCameraPreview(),
                         ),
-                      ),
-                    ],
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          right: 8,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child:
+                                    ValueListenableBuilder<
+                                      _ScannerOverlayViewState
+                                    >(
+                                      valueListenable: _scannerOverlay,
+                                      builder: (context, overlay, child) {
+                                        return _ScannerOverlay(
+                                          visualState: overlay.visualState,
+                                          title: overlay.title,
+                                          feedback: overlay.feedbackText,
+                                        );
+                                      },
+                                    ),
+                              ),
+                              const SizedBox(width: 8),
+                              TourTargetAnchor(
+                                targetId:
+                                    AppTourTargetId.inventoryScannerTorchButton,
+                                child: _TorchButton(
+                                  controller: _cameraController,
+                                  scannerOpen: _scannerOpen,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
