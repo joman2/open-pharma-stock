@@ -183,7 +183,8 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   static const _exportPreferenceKey = 'export.preference';
   static const _previewBeforeSavingKey = 'export.preview_before_saving';
   static const _customTxtTemplateKey = 'export.custom_txt_template';
-  static const _sifarmaProfileKey = 'export.sifarma_format';
+  // v2: o padrão passou a 7 dígitos (CNP); ignora o antigo 13 guardado.
+  static const _sifarmaProfileKey = 'export.sifarma_format_v2';
   static const _fileProfilesKey = 'export.file_profiles';
   static const _selectedFileProfileKey = 'export.file_profile_selected';
   static const _expiryAlertsEnabledKey = 'validation.expiry_alerts_enabled';

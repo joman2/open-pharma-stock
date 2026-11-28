@@ -9,12 +9,23 @@ import 'support/test_medication_catalog.dart';
 
 void main() {
   const sifarma = FileProfile.sifarma;
+  final sifarma13 = sifarma.copyWith(codeDigits: 13);
 
-  test('Sifarma: code 13 + quantity 3, no separator, CRLF', () {
+  test('Sifarma default: CNP 7 + quantity 3, no separator, CRLF', () {
+    expect(sifarma.codeDigits, 7);
+    expect(sifarma.quantityDigits, 3);
+    final out = InventoryExporter.formatFixedWidth([
+      (code: '05601234567890', quantity: 2), // só EAN: não cabe em 7
+      (code: '1234567', quantity: 12), // CNP
+    ], sifarma);
+    expect(out, '1234567012\r\n');
+  });
+
+  test('Sifarma with 13 digits pads the CNP and keeps EAN-13', () {
     final out = InventoryExporter.formatFixedWidth([
       (code: '05601234567890', quantity: 2), // EAN-13 stored as GTIN-14
       (code: '1234567', quantity: 12), // CNP
-    ], sifarma);
+    ], sifarma13);
     expect(out, '0000001234567012\r\n5601234567890002\r\n');
   });
 
@@ -37,7 +48,7 @@ void main() {
     final out = InventoryExporter.formatFixedWidth([
       (code: '5601234567890', quantity: 600),
       (code: '05601234567890', quantity: 500),
-    ], sifarma);
+    ], sifarma13);
     expect(out, '5601234567890999\r\n5601234567890101\r\n');
   });
 
@@ -103,7 +114,14 @@ void main() {
         enrichmentService: createTestEnrichmentService(),
       );
       final out = await exporter.exportFixedWidth(session.id, sifarma);
-      expect(out, '0000003761988002\r\n5601234567890001\r\n');
+      expect(out, '3761988002\r\n');
+      expect(await exporter.fixedWidthSkipped(session.id, sifarma), [
+        '05601234567890',
+      ]);
+      expect(
+        await exporter.exportFixedWidth(session.id, sifarma13),
+        '0000003761988002\r\n5601234567890001\r\n',
+      );
       expect(InventoryExporter.cnpFromRaw(dataMatrix), '3761988');
       expect(InventoryExporter.cnpFromRaw('5601234567890'), isNull);
     },

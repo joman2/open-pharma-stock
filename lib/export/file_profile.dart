@@ -30,12 +30,14 @@ class FileProfile {
   };
   static const extensions = ['txt', 'csv'];
 
-  /// Sifarma "Leitura de Terminais Portáteis" → Ficheiro: Dígitos do Código
-  /// 13, Dígitos da Quantidade 3, ordem "Código, Quantidade". Leitura por
-  /// posições fixas: sem separador (com vírgula o Sifarma rejeita as linhas).
+  /// Sifarma "Leitura de Terminais Portáteis" → Ficheiro: código de 7
+  /// dígitos (CNP, o "NN" da caixa) e quantidade de 3, ordem "Código,
+  /// Quantidade". Leitura por posições fixas: sem separador (com vírgula o
+  /// Sifarma rejeita as linhas).
   static const sifarma = FileProfile(
     id: 'sifarma',
     name: 'Sifarma',
+    codeDigits: 7,
     separator: '',
   );
 

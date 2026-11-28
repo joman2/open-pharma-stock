@@ -1333,6 +1333,14 @@ class _InventoryPageState extends State<InventoryPage>
     ExportMode mode,
     String template,
   ) async {
+    final profile = mode == ExportMode.profile
+        ? _settings?.value.selectedFileProfile
+        : format == ExportFormat.sifarma
+        ? (_settings?.value.sifarmaProfile ?? FileProfile.sifarma)
+        : null;
+    if (profile != null && !await _confirmSkippedProducts(profile)) {
+      return;
+    }
     final content = await _buildExportPreview(format, mode, template);
     final profileExtension = mode == ExportMode.profile
         ? _settings?.value.selectedFileProfile.extension
@@ -1360,6 +1368,67 @@ class _InventoryPageState extends State<InventoryPage>
       content,
       extension == 'csv' ? 'text/csv' : 'text/plain',
     );
+  }
+
+  /// Avisa (em linguagem simples) dos produtos que não cabem no ficheiro,
+  /// ex.: caixas lidas só pelo código de barras, sem o NN de 7 dígitos.
+  /// Devolve false se a pessoa preferir não guardar.
+  Future<bool> _confirmSkippedProducts(FileProfile profile) async {
+    final skipped = await widget.exporter.fixedWidthSkipped(
+      widget.session.id,
+      profile,
+    );
+    if (skipped.isEmpty || !mounted) {
+      return true;
+    }
+    final names = [
+      for (final code in skipped.take(5))
+        _displayNameFor(
+          code,
+          _items
+                  .where((item) => item.productCode == code)
+                  .firstOrNull
+                  ?.codeType ??
+              '',
+        ),
+    ];
+    final count = skipped.length;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          count == 1
+              ? '1 produto fica de fora'
+              : '$count produtos ficam de fora',
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Não têm o código de ${profile.codeDigits} dígitos '
+              '(o NN da caixa). Normalmente são caixas lidas só pelo '
+              'código de barras.',
+            ),
+            const SizedBox(height: 12),
+            for (final name in names) Text('• $name'),
+            if (count > names.length) Text('• e mais ${count - names.length}'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Guardar na mesma'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   ExportFormat _mapExportPreference(ExportPreference preference) {

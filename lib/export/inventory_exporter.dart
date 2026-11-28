@@ -103,6 +103,30 @@ class InventoryExporter {
   /// na caixa), que vem no DataMatrix como AI(714). Quando a leitura o
   /// trouxe, exporta-se o CNP em vez do GTIN.
   Future<String> exportFixedWidth(String sessionId, FileProfile profile) async {
+    final rows = await _fixedWidthRows(sessionId);
+    return formatFixedWidth(
+      rows.map((row) => (code: row.code, quantity: row.quantity)),
+      profile,
+    );
+  }
+
+  /// Produtos (código guardado) que não cabem no ficheiro do perfil, por
+  /// exemplo caixas só com código de barras quando o Sifarma pede o CNP.
+  Future<List<String>> fixedWidthSkipped(
+    String sessionId,
+    FileProfile profile,
+  ) async {
+    final rows = await _fixedWidthRows(sessionId);
+    return [
+      for (final row in rows)
+        if (row.quantity > 0 &&
+            fixedWidthCode(row.code, codeDigits: profile.codeDigits) == null)
+          row.productCode,
+    ];
+  }
+
+  Future<List<({String code, String productCode, int quantity})>>
+  _fixedWidthRows(String sessionId) async {
     final items = await repository.listItems(sessionId);
     final events = await repository.listEventsForSession(sessionId);
     final cnpByCode = <String, String>{};
@@ -111,15 +135,14 @@ class InventoryExporter {
       final cnp = cnpFromRaw(event.raw);
       if (cnp != null) cnpByCode[event.productCode] = cnp;
     }
-    return formatFixedWidth(
-      items.map(
-        (item) => (
+    return [
+      for (final item in items)
+        (
           code: cnpByCode[item.productCode] ?? item.productCode,
+          productCode: item.productCode,
           quantity: item.qty,
         ),
-      ),
-      profile,
-    );
+    ];
   }
 
   /// GTIN para mostrar: GTIN-14 com indicador 0 volta a EAN-13; códigos que

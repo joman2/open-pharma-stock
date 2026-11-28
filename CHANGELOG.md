@@ -7,13 +7,16 @@
   (ZXing WASM), optional local box OCR, install prompt, expiry calendar export,
   offline service worker (`tool/package_web.cjs`) and Vercel headers.
 - Added the "Terminal portátil · Sifarma (TXT)" export: one line per product,
-  code and quantity zero-padded to configurable digits (default 13 + 3),
+  code and quantity zero-padded to configurable digits (default 7 + 3, the
+  CNP),
   no separator (Sifarma reads fixed positions), CRLF.
 - Added saved export profiles (field order, digits, separator, extension) for
   other fixed-width files.
 - Custom template export now writes one entry per product (it only wrote the
   first one).
 - Viewport resizes with the Android on-screen keyboard.
+- Before saving a fixed-width file, products that don't fit (e.g. only an
+  EAN, no CNP) are listed and the user chooses whether to save anyway.
 - Sifarma export writes the CNP ("NN" on the box, GS1 AI 714 in the
   DataMatrix) instead of the GTIN; products read without it keep the EAN-13.
 - Scanner reads several codes at once (whole preview, up to 12 per frame) and
