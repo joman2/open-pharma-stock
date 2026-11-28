@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart' hide Text;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
@@ -27,10 +28,59 @@ class _AppTourOverlayState extends State<AppTourOverlay>
   Rect? _geometryBegin;
   Rect? _geometryEnd;
 
+  /// Segue o alvo a cada imagem enquanto o tutorial está ativo: páginas a
+  /// entrar, secções a abrir ou listas a deslizar mudam a posição depois de
+  /// o passo começar, e a moldura tem de acompanhar.
+  /// Verifica a posição em cada imagem que já é desenhada (transições,
+  /// scroll, animações), sem pedir imagens extra: com o ecrã parado não
+  /// gasta nada.
+  bool _followPending = false;
+
+  void _followTarget(Duration timeStamp) {
+    try {
+      _followTargetUnsafe();
+    } catch (_) {
+      // Nunca interromper o desenho da app por causa do tutorial.
+    }
+  }
+
+  void _followTargetUnsafe() {
+    final controller = _controller;
+    final step = controller?.value.currentStep;
+    if (!mounted || controller == null || !controller.value.isActive) {
+      return;
+    }
+    final rect = step?.targetId == null
+        ? null
+        : controller.targets.rectOf(step!.targetId!);
+    final tracked = _trackedTargetRect;
+    final moved = rect == null || tracked == null
+        ? rect != tracked
+        : (rect.left - tracked.left).abs() > 0.5 ||
+              (rect.top - tracked.top).abs() > 0.5 ||
+              (rect.width - tracked.width).abs() > 0.5 ||
+              (rect.height - tracked.height).abs() > 0.5;
+    if (!moved || _followPending) return;
+    _followPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followPending = false;
+      if (!mounted) return;
+      _trackedTargetRect = rect;
+      if (_geometryController.isAnimating && rect != null) {
+        _geometryEnd = rect;
+      } else {
+        _geometryBegin = null;
+        _geometryEnd = null;
+        setState(() {});
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SchedulerBinding.instance.addPersistentFrameCallback(_followTarget);
     _geometryController =
         AnimationController(
           vsync: this,
@@ -175,6 +225,11 @@ class _AppTourOverlayState extends State<AppTourOverlay>
   void _animateTo(Rect? nextRect, bool animationsDisabled) {
     final currentRect = _animatedTargetRect;
     if (nextRect == _trackedTargetRect && !_geometryController.isAnimating) {
+      return;
+    }
+    // Já a caminho deste sítio: não recomeçar (cada imagem da animação
+    // reconstrói o tutorial e recomeçar deixava a moldura parada no início).
+    if (_geometryController.isAnimating && nextRect == _geometryEnd) {
       return;
     }
     _trackedTargetRect = nextRect;
@@ -355,7 +410,10 @@ class _TourStepCard extends StatelessWidget {
                                 child: OutlinedButton(
                                   focusNode: _backFocusNode,
                                   onPressed: isBusy ? null : () => onBack(),
-                                  child: const Text('Anterior'),
+                                  child: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text('Anterior', maxLines: 1),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 10),
@@ -365,7 +423,13 @@ class _TourStepCard extends StatelessWidget {
                                 autofocus: true,
                                 focusNode: _nextFocusNode,
                                 onPressed: isBusy ? null : () => onNext(),
-                                child: Text(context.tr(step.nextLabel)),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    context.tr(step.nextLabel),
+                                    maxLines: 1,
+                                  ),
+                                ),
                               ),
                             ),
                           ],

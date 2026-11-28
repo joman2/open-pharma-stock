@@ -1302,9 +1302,7 @@ class _InventoryPageState extends State<InventoryPage>
           },
           fileProfiles:
               _settings?.value.fileProfiles ?? FileProfile.defaultProfiles,
-          selectedFileProfileId:
-              _settings?.value.selectedFileProfile.id ??
-              FileProfile.defaultProfiles.first.id,
+          selectedFileProfileId: _settings?.value.selectedFileProfile.id ?? '',
           onFileProfileSaved: (profile) async {
             await _settings?.saveFileProfile(profile);
           },
@@ -1336,8 +1334,7 @@ class _InventoryPageState extends State<InventoryPage>
     if (mode == ExportMode.profile) {
       return widget.exporter.exportFixedWidth(
         widget.session.id,
-        _settings?.value.selectedFileProfile ??
-            FileProfile.defaultProfiles.first,
+        _settings?.value.selectedFileProfile ?? FileProfile.fallback,
       );
     }
     switch (format) {
@@ -2159,6 +2156,8 @@ class _InventoryPageState extends State<InventoryPage>
                                   SizedBox(height: context.s(3)),
                                   Text(
                                     'A contar...',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: Theme.of(
                                       context,
                                     ).textTheme.bodyMedium,
@@ -2854,54 +2853,70 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                             ExportMode.standard,
                           ),
                         ),
-                        _destination(
-                          label: 'Folha de cálculo (CSV)',
-                          icon: Icons.table_chart_outlined,
-                          selected:
-                              _format == ExportFormat.csv &&
-                              _mode == ExportMode.standard,
-                          onTap: () =>
-                              _choose(ExportFormat.csv, ExportMode.standard),
-                        ),
-                        _destination(
-                          label: 'Texto (TXT)',
-                          icon: Icons.article_outlined,
-                          selected:
-                              _format == ExportFormat.txt &&
-                              _mode == ExportMode.standard,
-                          onTap: () =>
-                              _choose(ExportFormat.txt, ExportMode.standard),
-                        ),
-                        _destination(
-                          label: 'JSON',
-                          icon: Icons.data_object,
-                          selected:
-                              _format == ExportFormat.json &&
-                              _mode == ExportMode.standard,
-                          onTap: () =>
-                              _choose(ExportFormat.json, ExportMode.standard),
-                        ),
-                        _destination(
-                          label: 'Modelo personalizado',
-                          icon: Icons.edit_note_rounded,
-                          selected: _mode == ExportMode.custom,
-                          onTap: () =>
-                              _choose(ExportFormat.txt, ExportMode.custom),
-                        ),
-                        for (final profile in _profiles)
-                          _destination(
-                            label: profile.name,
-                            icon: Icons.tune_rounded,
-                            detail: '.${profile.extension}',
-                            selected:
-                                _mode == ExportMode.profile &&
-                                _profileId == profile.id,
-                            onTap: () => _choose(
-                              ExportFormat.txt,
-                              ExportMode.profile,
-                              profileId: profile.id,
-                            ),
+                        _accordion(
+                          title: 'Outros formatos',
+                          initiallyExpanded: !_isSifarma,
+                          child: Column(
+                            children: [
+                              _destination(
+                                label: 'Folha de cálculo (CSV)',
+                                icon: Icons.table_chart_outlined,
+                                selected:
+                                    _format == ExportFormat.csv &&
+                                    _mode == ExportMode.standard,
+                                onTap: () => _choose(
+                                  ExportFormat.csv,
+                                  ExportMode.standard,
+                                ),
+                              ),
+                              _destination(
+                                label: 'Texto (TXT)',
+                                icon: Icons.article_outlined,
+                                selected:
+                                    _format == ExportFormat.txt &&
+                                    _mode == ExportMode.standard,
+                                onTap: () => _choose(
+                                  ExportFormat.txt,
+                                  ExportMode.standard,
+                                ),
+                              ),
+                              _destination(
+                                label: 'JSON',
+                                icon: Icons.data_object,
+                                selected:
+                                    _format == ExportFormat.json &&
+                                    _mode == ExportMode.standard,
+                                onTap: () => _choose(
+                                  ExportFormat.json,
+                                  ExportMode.standard,
+                                ),
+                              ),
+                              _destination(
+                                label: 'Modelo personalizado',
+                                icon: Icons.edit_note_rounded,
+                                selected: _mode == ExportMode.custom,
+                                onTap: () => _choose(
+                                  ExportFormat.txt,
+                                  ExportMode.custom,
+                                ),
+                              ),
+                              for (final profile in _profiles)
+                                _destination(
+                                  label: profile.name,
+                                  icon: Icons.tune_rounded,
+                                  detail: '.${profile.extension}',
+                                  selected:
+                                      _mode == ExportMode.profile &&
+                                      _profileId == profile.id,
+                                  onTap: () => _choose(
+                                    ExportFormat.txt,
+                                    ExportMode.profile,
+                                    profileId: profile.id,
+                                  ),
+                                ),
+                            ],
                           ),
+                        ),
                       ],
                     ),
                   ),

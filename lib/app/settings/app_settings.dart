@@ -27,12 +27,12 @@ class AppSettingsState {
     this.barcodeQuantityPrompt = BarcodeQuantityPrompt.always,
     this.vibrateOnRead = false,
     this.soundOnRead = true,
-    this.exportPreference = ExportPreference.csv,
+    this.exportPreference = ExportPreference.sifarma,
     this.previewBeforeSaving = true,
     this.customTxtTemplate = defaultCustomTxtTemplate,
     this.sifarmaProfile = FileProfile.sifarma,
     this.fileProfiles = FileProfile.defaultProfiles,
-    this.selectedFileProfileId = 'qtd3-cod13',
+    this.selectedFileProfileId = '',
     this.expiryAlertsEnabled = true,
     this.expiryAlertDays = 30,
     this.calendarReminderDaysBefore = 0,
@@ -72,10 +72,12 @@ class AppSettingsState {
   final List<FileProfile> fileProfiles;
   final String selectedFileProfileId;
 
-  FileProfile get selectedFileProfile => fileProfiles.firstWhere(
-    (p) => p.id == selectedFileProfileId,
-    orElse: () => fileProfiles.first,
-  );
+  FileProfile get selectedFileProfile => fileProfiles.isEmpty
+      ? FileProfile.fallback
+      : fileProfiles.firstWhere(
+          (p) => p.id == selectedFileProfileId,
+          orElse: () => fileProfiles.first,
+        );
   final bool expiryAlertsEnabled;
   final int expiryAlertDays;
   final int calendarReminderDaysBefore;
@@ -186,7 +188,8 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   static const _barcodeQuantityPromptKey = 'scanner.barcode_quantity_prompt';
   static const _vibrateOnReadKey = 'scanner.vibrate_on_read';
   static const _soundOnReadKey = 'scanner.sound_on_read';
-  static const _exportPreferenceKey = 'export.preference';
+  // v2: o Sifarma passou a ser o formato por defeito.
+  static const _exportPreferenceKey = 'export.preference_v2';
   static const _previewBeforeSavingKey = 'export.preview_before_saving';
   static const _customTxtTemplateKey = 'export.custom_txt_template';
   // v2: o padrão passou a 7 dígitos (CNP); ignora o antigo 13 guardado.
@@ -245,7 +248,7 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
         preferences.getString(_fileProfilesKey),
       ),
       selectedFileProfileId:
-          preferences.getString(_selectedFileProfileKey) ?? 'qtd3-cod13',
+          preferences.getString(_selectedFileProfileKey) ?? '',
       expiryAlertsEnabled: preferences.getBool(_expiryAlertsEnabledKey) ?? true,
       expiryAlertDays: preferences.getInt(_expiryAlertDaysKey) ?? 30,
       calendarReminderDaysBefore: _sanitizeCalendarDaysBefore(
@@ -368,12 +371,11 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
     await _preferences.setString(_selectedFileProfileKey, profile.id);
   }
 
-  /// Apaga um perfil; fica sempre pelo menos um.
+  /// Apaga um perfil (pode ficar sem nenhum).
   Future<void> deleteFileProfile(String id) async {
     final profiles = value.fileProfiles.where((p) => p.id != id).toList();
-    if (profiles.isEmpty) profiles.addAll(FileProfile.defaultProfiles);
     final selected = value.selectedFileProfileId == id
-        ? profiles.first.id
+        ? (profiles.isEmpty ? '' : profiles.first.id)
         : value.selectedFileProfileId;
     value = value.copyWith(
       fileProfiles: List.unmodifiable(profiles),
@@ -577,8 +579,9 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
       case 'txt':
         return ExportPreference.txt;
       case 'csv':
-      default:
         return ExportPreference.csv;
+      default:
+        return ExportPreference.sifarma;
     }
   }
 }

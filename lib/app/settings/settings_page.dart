@@ -935,7 +935,7 @@ class _SettingsPageState extends State<SettingsPage> {
               id: 'perfil-${DateTime.now().millisecondsSinceEpoch}',
               name: 'Novo perfil',
             ),
-        canDelete: existing != null && settings.fileProfiles.length > 1,
+        canDelete: existing != null,
       ),
     );
     if (result == null || !mounted) return;

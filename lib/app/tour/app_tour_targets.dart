@@ -47,9 +47,19 @@ class AppTourTargets {
 
   BuildContext? contextOf(AppTourTargetId id) => keyOf(id).currentContext;
 
+  /// Posição do alvo no ecrã, ou null se não estiver visível. Nunca lança:
+  /// é chamada a cada imagem e um erro aqui pararia o desenho da app.
   Rect? rectOf(AppTourTargetId id) {
+    try {
+      return _rectOf(id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Rect? _rectOf(AppTourTargetId id) {
     final context = contextOf(id);
-    if (context == null) {
+    if (context == null || !context.mounted) {
       return null;
     }
     final renderObject = context.findRenderObject();

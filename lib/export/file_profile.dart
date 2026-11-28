@@ -41,13 +41,19 @@ class FileProfile {
     separator: '',
   );
 
-  static const defaultProfiles = [
-    FileProfile(
-      id: 'qtd3-cod13',
-      name: 'Quantidade 3 + código 13',
-      codeFirst: false,
-    ),
-  ];
+  /// Sem perfis por defeito: o Sifarma já tem o seu formato; perfis são
+  /// para outros programas e cria-os quem precisar.
+  static const defaultProfiles = <FileProfile>[];
+
+  /// Formato usado se for pedido um perfil sem haver nenhum.
+  static const fallback = FileProfile(id: 'perfil', name: 'Perfil');
+
+  /// O perfil de exemplo antigo ("Quantidade 3 + código 13"), retirado.
+  static bool _isOldSample(FileProfile p) =>
+      p.id == 'qtd3-cod13' &&
+      !p.codeFirst &&
+      p.codeDigits == 13 &&
+      p.quantityDigits == 3;
 
   final String id;
   final String name;
@@ -130,14 +136,18 @@ class FileProfile {
   static String encodeList(List<FileProfile> profiles) =>
       jsonEncode(profiles.map((p) => p.toJson()).toList());
 
-  /// Perfis guardados; nunca vazia (volta aos perfis de exemplo).
+  /// Perfis guardados (pode ser vazia). O antigo perfil de exemplo, se
+  /// nunca foi alterado, deixa de aparecer.
   static List<FileProfile> decodeList(String? raw) {
     if (raw == null || raw.isEmpty) return defaultProfiles;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return defaultProfiles;
-      final profiles = decoded.map(fromJson).whereType<FileProfile>().toList();
-      return profiles.isEmpty ? defaultProfiles : profiles;
+      return decoded
+          .map(fromJson)
+          .whereType<FileProfile>()
+          .where((p) => !_isOldSample(p))
+          .toList();
     } on FormatException {
       return defaultProfiles;
     }
