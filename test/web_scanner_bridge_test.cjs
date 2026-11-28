@@ -17,3 +17,19 @@ test('normalizes UPC-A and rejects incomplete UPC-E', () => {
   assert.equal(normalize({text:'0123456789012',format:'UPCA',position:{topLeft:{x:0,y:0},topRight:{x:1,y:0},bottomRight:{x:1,y:1},bottomLeft:{x:0,y:1}}}, 2, 2, {x:0,y:0}).rawValue, '123456789012');
   assert.equal(normalize({text:'ignored',format:'UPCE',extra:'{}',position:{topLeft:{x:0,y:0},topRight:{x:1,y:0},bottomRight:{x:1,y:1},bottomLeft:{x:0,y:1}}}, 2, 2, {x:0,y:0}), null);
 });
+
+test('visible region of a cover-fitted video', () => {
+  const {visibleRegion} = require('../web/scanner_bridge.js');
+  // vídeo 1080x1920 (retrato) num ecrã 400x300: só a faixa central se vê
+  const r = visibleRegion(1080, 1920, 400, 300);
+  assert.equal(r.w, 1080);
+  assert.equal(Math.round(r.h), 810);
+  assert.equal(Math.round(r.y), 555);
+});
+
+test('native detector results keep corners in video pixels', () => {
+  const {normalizeNative} = require('../web/scanner_bridge.js');
+  const v = normalizeNative({rawValue: '5601234567890', format: 'ean_13', cornerPoints: [{x:1,y:2},{x:3,y:2},{x:3,y:4},{x:1,y:4}]}, 100, 80);
+  assert.equal(v.format, 'EAN13');
+  assert.deepEqual(v.corners[2], {x:3,y:4});
+});

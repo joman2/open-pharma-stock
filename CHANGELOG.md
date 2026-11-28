@@ -26,6 +26,13 @@
 - Custom template variables: `{{cnp}}`, `{{gtin}}`, and `{{codigo}}` (CNP when
   the box has it, otherwise the EAN).
 - "Vibrar na leitura" now vibrates.
+- Camera frames line up with the codes: the video fills the preview with CSS
+  cover and frames use the same mapping; only the visible part is decoded.
+- Uses Chrome's native BarcodeDetector when available (fast, many codes per
+  frame), ZXing in a worker otherwise; continuous focus when supported.
+- Reader mode has a fixed layout: camera on the top 2/5, panel below.
+- Motion across the app: smoother sheets, press feedback on buttons, animated
+  counts, highlight on products that just changed, fade/slide page changes.
 - Exported files are named after the inventory (e.g. "Prateleira A.txt");
   on the web they used to download with a random name.
 

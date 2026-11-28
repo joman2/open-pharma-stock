@@ -60,6 +60,11 @@ class MobileScannerWeb extends MobileScannerPlatform {
     video.autoplay = true;
     video.muted = true;
     video.setAttribute('playsinline', 'true');
+    // A app desenha as molduras com o mesmo "cover": imagem e cantos batem.
+    video.style
+      ..objectFit = 'cover'
+      ..width = '100%'
+      ..height = '100%';
     final generation = ++_generation;
     _torch.add(TorchState.unavailable);
     _zoom.add(1);

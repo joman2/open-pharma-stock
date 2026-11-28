@@ -249,7 +249,8 @@ class _ScanOverlayPainter extends CustomPainter {
       math.max(4.0, size.width - width - 4),
     );
     var y = top - height - 6;
-    if (y < 4) {
+    // Junto ao topo a faixa de estado tapava a etiqueta: vai para baixo.
+    if (y < 60) {
       y = quad.map((p) => p.dy).reduce(math.max) + 6;
     }
     final rect = RRect.fromRectAndRadius(

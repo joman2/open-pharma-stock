@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' hide Text;
+import '../ui/motion.dart';
 
 import '../backup/app_backup_service.dart';
 import '../pwa/install_service.dart';
@@ -455,7 +456,7 @@ class _SettingsPageState extends State<SettingsPage> {
       return file?.path;
     }
 
-    final chosen = await showModalBottomSheet<String>(
+    final chosen = await showAppBottomSheet<String>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       builder: (context) {
@@ -857,7 +858,7 @@ class _SettingsPageState extends State<SettingsPage> {
     AppSettingsController controller,
     AppSettingsState settings,
   ) async {
-    final selected = await showModalBottomSheet<ScanMode>(
+    final selected = await showAppBottomSheet<ScanMode>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       builder: (context) {
@@ -881,7 +882,7 @@ class _SettingsPageState extends State<SettingsPage> {
     AppSettingsController controller,
     AppSettingsState settings,
   ) async {
-    final selected = await showModalBottomSheet<int>(
+    final selected = await showAppBottomSheet<int>(
       context: context,
       builder: (context) => _OptionsSheet<int>(
         title: 'Intervalo para repetir o mesmo código',
@@ -908,7 +909,7 @@ class _SettingsPageState extends State<SettingsPage> {
     AppSettingsController controller,
     AppSettingsState settings,
   ) async {
-    final selected = await showModalBottomSheet<ExportPreference>(
+    final selected = await showAppBottomSheet<ExportPreference>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       builder: (context) {
@@ -937,7 +938,7 @@ class _SettingsPageState extends State<SettingsPage> {
     AppSettingsController controller,
     AppSettingsState settings,
   ) async {
-    final selected = await showModalBottomSheet<int>(
+    final selected = await showAppBottomSheet<int>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       builder: (context) {
@@ -963,7 +964,7 @@ class _SettingsPageState extends State<SettingsPage> {
     AppSettingsController controller,
     AppSettingsState settings,
   ) async {
-    final days = await showModalBottomSheet<int>(
+    final days = await showAppBottomSheet<int>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       builder: (context) => _OptionsSheet<int>(
@@ -984,7 +985,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (days == null || !context.mounted) return;
     await controller.setCalendarReminderDaysBefore(days);
     if (!context.mounted) return;
-    final repeat = await showModalBottomSheet<String>(
+    final repeat = await showAppBottomSheet<String>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       builder: (context) => _OptionsSheet<String>(

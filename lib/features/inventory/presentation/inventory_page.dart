@@ -11,6 +11,7 @@ import '../../../app/backup/app_backup_service.dart';
 import '../../../app/settings/app_settings.dart';
 import '../../../app/settings/settings_scope.dart';
 import '../../../app/theme/app_theme.dart';
+import '../../../app/ui/motion.dart';
 import '../../../app/qa/app_qa_controller.dart';
 import '../../../app/qa/app_qa_scope.dart';
 import '../../../app/tour/app_tour_controller.dart';
@@ -103,7 +104,6 @@ class _InventoryPageState extends State<InventoryPage>
   bool _isSearching = false;
   bool _pausedByLifecycle = false;
   bool _startingScanner = false;
-  double _scannerDrawerExtent = 0.45;
 
   late ScanMode _scanMode;
   late ScannerEngine _engine;
@@ -124,7 +124,6 @@ class _InventoryPageState extends State<InventoryPage>
   Future<void> _scanJobs = Future.value();
   late final ValueNotifier<_ScannerOverlayViewState> _scannerOverlay;
   Timer? _scannerStatusResetTimer;
-  Timer? _drawerPersistTimer;
   VoidCallback? _cameraControllerListener;
   DateTime? _scannerStatusHoldUntil;
 
@@ -372,7 +371,6 @@ class _InventoryPageState extends State<InventoryPage>
     _unregisterQaActions();
     _unregisterTourActions();
     _scannerStatusResetTimer?.cancel();
-    _drawerPersistTimer?.cancel();
     _linearSettleTimer?.cancel();
     _tracker.dispose();
     _cameraControllerListener?.call();
@@ -392,9 +390,6 @@ class _InventoryPageState extends State<InventoryPage>
       (_engine as MobileScannerEngine).setBarcodeRepeatInterval(
         Duration(seconds: settings.barcodeRepeatIntervalSeconds),
       );
-    }
-    if (mounted) {
-      setState(() => _scannerDrawerExtent = settings.scannerDrawerExtent);
     }
     if (settings.openScannerOnSessionEntry) {
       await _openScanner();
@@ -979,7 +974,7 @@ class _InventoryPageState extends State<InventoryPage>
   }
 
   Future<void> _openSessionSettingsSheet() async {
-    await showModalBottomSheet<void>(
+    await showAppBottomSheet<void>(
       context: context,
       showDragHandle: true,
       builder: (context) {
@@ -1667,7 +1662,7 @@ class _InventoryPageState extends State<InventoryPage>
     required int alreadyCounted,
     required int inView,
   }) {
-    return showModalBottomSheet<int>(
+    return showAppBottomSheet<int>(
       context: context,
       backgroundColor: Theme.of(context).cardColor,
       showDragHandle: true,
@@ -1718,22 +1713,28 @@ class _InventoryPageState extends State<InventoryPage>
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(18),
-              child: MobileScanner(
-                controller: _cameraController!,
-                onDetect: (capture) => _onCapture(capture, layoutSize),
-                scanWindow: scanWindow,
-                errorBuilder: (context, error, child) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Text(
-                        _describeScannerError(error),
-                        textAlign: TextAlign.center,
-                      ),
+              child: kIsWeb
+                  ? _WebCameraFeed(
+                      controller: _cameraController!,
+                      onCapture: (capture) => _onCapture(capture, layoutSize),
+                      describeError: _describeScannerError,
+                    )
+                  : MobileScanner(
+                      controller: _cameraController!,
+                      onDetect: (capture) => _onCapture(capture, layoutSize),
+                      scanWindow: scanWindow,
+                      errorBuilder: (context, error, child) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Text(
+                              _describeScannerError(error),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                },
-              ),
             ),
             ClipRRect(
               borderRadius: BorderRadius.circular(18),
@@ -1835,31 +1836,44 @@ class _InventoryPageState extends State<InventoryPage>
       child: Column(
         children: items.map((item) {
           final summary = statsByCode[item.productCode];
+          final fresh =
+              DateTime.now().difference(item.lastScanAt) <
+              const Duration(seconds: 2);
           return Padding(
             padding: const EdgeInsets.only(bottom: 6),
-            child: _ProductCard(
-              item: item,
-              summary: summary,
-              resolution: _resolutionForCode(item.productCode, item.codeType),
-              onTap: () async {
-                if (_scannerOpen) {
-                  await _closeScanner();
-                }
-                if (!mounted) {
-                  return;
-                }
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ProductDetailPage(
-                      repository: widget.repository,
-                      enrichmentService: widget.enrichmentService,
-                      session: widget.session,
-                      item: item,
-                    ),
+            child: FreshHighlight(
+              key: ValueKey('${item.id}-${item.qty}'),
+              active: fresh,
+              child: Pressable(
+                scale: 0.98,
+                child: _ProductCard(
+                  item: item,
+                  summary: summary,
+                  resolution: _resolutionForCode(
+                    item.productCode,
+                    item.codeType,
                   ),
-                );
-                await _reloadInventoryData();
-              },
+                  onTap: () async {
+                    if (_scannerOpen) {
+                      await _closeScanner();
+                    }
+                    if (!mounted) {
+                      return;
+                    }
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ProductDetailPage(
+                          repository: widget.repository,
+                          enrichmentService: widget.enrichmentService,
+                          session: widget.session,
+                          item: item,
+                        ),
+                      ),
+                    );
+                    await _reloadInventoryData();
+                  },
+                ),
+              ),
             ),
           );
         }).toList(),
@@ -1924,31 +1938,42 @@ class _InventoryPageState extends State<InventoryPage>
   Widget build(BuildContext context) {
     _tourController?.markPageVisible(AppTourPage.inventory);
     return Scaffold(
-      body: _scannerOpen
-          ? TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              builder: (context, value, child) => Opacity(
-                opacity: value,
-                child: Transform.translate(
-                  offset: Offset(0, (1 - value) * 20),
-                  child: child,
-                ),
+      body: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(0, 0.04),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: _scannerOpen
+            ? KeyedSubtree(
+                key: const ValueKey('scanner'),
+                child: _buildScannerDrawerBody(),
+              )
+            : KeyedSubtree(
+                key: const ValueKey('list'),
+                child: _buildInventoryList(),
               ),
-              child: _buildScannerDrawerBody(),
-            )
-          : _buildInventoryList(),
+      ),
       floatingActionButton: _scannerOpen
           ? null
           : TourTargetAnchor(
               targetId: AppTourTargetId.inventoryScannerFab,
-              child: FloatingActionButton.extended(
-                onPressed: _toggleScanner,
-                icon: const Icon(Icons.center_focus_strong),
-                label: const Text('Abrir leitor'),
+              child: Pressable(
+                child: FloatingActionButton.extended(
+                  onPressed: _toggleScanner,
+                  icon: const Icon(Icons.center_focus_strong),
+                  label: const Text('Abrir leitor'),
+                ),
               ),
             ),
     );
@@ -2071,15 +2096,14 @@ class _InventoryPageState extends State<InventoryPage>
     );
   }
 
-  /// Alturas do painel do leitor (fração do ecrã).
-  static const double _panelMin = 0.26;
-  static const double _panelMax = 0.85;
+  /// Parte do ecrã ocupada pela câmara no modo leitor.
+  static const double _cameraFraction = 0.4;
 
   int get _totalBoxes => _items.fold<int>(0, (total, item) => total + item.qty);
 
   /// Painel por baixo da câmara: sessão, última leitura (com "Anular") e,
   /// ao puxar para cima, os produtos já contados.
-  Widget _buildScannerPanel(ScrollController controller) {
+  Widget _buildScannerPanel(ScrollController? controller) {
     final theme = Theme.of(context);
     final last = _events.where((event) => !event.isDeleted).firstOrNull;
     final products = _items.length;
@@ -2087,7 +2111,7 @@ class _InventoryPageState extends State<InventoryPage>
       controller: controller,
       padding: EdgeInsets.fromLTRB(
         context.s(16),
-        context.s(20),
+        context.s(14),
         context.s(16),
         context.s(24),
       ),
@@ -2104,7 +2128,7 @@ class _InventoryPageState extends State<InventoryPage>
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium,
                   ),
-                  Text(
+                  AnimatedCount(
                     '${products == 1 ? '1 produto' : '$products produtos'}'
                     ' · '
                     '${_totalBoxes == 1 ? '1 embalagem' : '$_totalBoxes embalagens'}',
@@ -2116,15 +2140,17 @@ class _InventoryPageState extends State<InventoryPage>
             SizedBox(width: context.s(8)),
             TourTargetAnchor(
               targetId: AppTourTargetId.inventoryScannerFab,
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 44),
-                  backgroundColor: context.palette.surfaceMuted,
-                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+              child: Pressable(
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                    backgroundColor: context.palette.surfaceMuted,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
+                  ),
+                  onPressed: _closeScanner,
+                  icon: const Icon(Icons.close_rounded),
+                  label: const Text('Fechar leitor'),
                 ),
-                onPressed: _closeScanner,
-                icon: const Icon(Icons.close_rounded),
-                label: const Text('Fechar leitor'),
               ),
             ),
           ],
@@ -2132,10 +2158,20 @@ class _InventoryPageState extends State<InventoryPage>
         SizedBox(height: context.s(12)),
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 220),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
           transitionBuilder: (child, animation) => FadeTransition(
             opacity: animation,
-            child: SizeTransition(sizeFactor: animation, child: child),
+            child: SlideTransition(
+              position: Tween(
+                begin: const Offset(0.08, 0),
+                end: Offset.zero,
+              ).animate(animation),
+              child: child,
+            ),
           ),
+          layoutBuilder: (current, previous) =>
+              Stack(children: [...previous, ?current]),
           child: last == null
               ? const _LastReadCard.empty(key: ValueKey('empty'))
               : _LastReadCard(
@@ -2164,116 +2200,66 @@ class _InventoryPageState extends State<InventoryPage>
   }
 
   Widget _buildScannerDrawerBody() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final extent = _scannerDrawerExtent.clamp(_panelMin, _panelMax);
-        final cameraHeight = constraints.maxHeight * (1 - extent);
-        return Stack(
-          children: [
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: cameraHeight,
-              child: ColoredBox(
-                color: Colors.black,
-                child: _buildCameraPreview(),
-              ),
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                bottom: false,
+    return SafeArea(
+      bottom: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final cameraHeight = constraints.maxHeight * _cameraFraction;
+          return Column(
+            children: [
+              SizedBox(
+                height: cameraHeight,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ValueListenableBuilder<_ScannerOverlayViewState>(
-                          valueListenable: _scannerOverlay,
-                          builder: (context, overlay, child) {
-                            return _ScannerOverlay(
-                              visualState: overlay.visualState,
-                              title: overlay.title,
-                              feedback: overlay.feedbackText,
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      TourTargetAnchor(
-                        targetId: AppTourTargetId.inventoryScannerTorchButton,
-                        child: _TorchButton(
-                          controller: _cameraController,
-                          scannerOpen: _scannerOpen,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            NotificationListener<DraggableScrollableNotification>(
-              onNotification: (notification) {
-                final next = notification.extent.clamp(_panelMin, _panelMax);
-                if ((next - _scannerDrawerExtent).abs() > 0.001) {
-                  setState(() => _scannerDrawerExtent = next);
-                  _drawerPersistTimer?.cancel();
-                  _drawerPersistTimer = Timer(
-                    const Duration(milliseconds: 400),
-                    () {
-                      unawaited(_settings?.setScannerDrawerExtent(next));
-                    },
-                  );
-                }
-                return false;
-              },
-              child: DraggableScrollableSheet(
-                initialChildSize: extent,
-                minChildSize: _panelMin,
-                maxChildSize: _panelMax,
-                snap: true,
-                snapSizes: const [_panelMin, 0.5, _panelMax],
-                builder: (context, scrollController) => Material(
-                  color: Theme.of(context).scaffoldBackgroundColor,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24),
-                  ),
-                  clipBehavior: Clip.antiAlias,
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                   child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      _buildScannerPanel(scrollController),
-                      const Positioned(
+                      ColoredBox(
+                        color: Colors.black,
+                        child: _buildCameraPreview(),
+                      ),
+                      Positioned(
                         top: 8,
-                        left: 0,
-                        right: 0,
-                        child: IgnorePointer(
-                          child: Center(
-                            child: SizedBox(
-                              width: 38,
-                              height: 4,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: AppPalette.textMuted,
-                                  borderRadius: BorderRadius.all(
-                                    Radius.circular(99),
+                        left: 8,
+                        right: 8,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child:
+                                  ValueListenableBuilder<
+                                    _ScannerOverlayViewState
+                                  >(
+                                    valueListenable: _scannerOverlay,
+                                    builder: (context, overlay, child) {
+                                      return _ScannerOverlay(
+                                        visualState: overlay.visualState,
+                                        title: overlay.title,
+                                        feedback: overlay.feedbackText,
+                                      );
+                                    },
                                   ),
-                                ),
+                            ),
+                            const SizedBox(width: 8),
+                            TourTargetAnchor(
+                              targetId:
+                                  AppTourTargetId.inventoryScannerTorchButton,
+                              child: _TorchButton(
+                                controller: _cameraController,
+                                scannerOpen: _scannerOpen,
                               ),
                             ),
-                          ),
+                          ],
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-            ),
-          ],
-        );
-      },
+              Expanded(child: _buildScannerPanel(null)),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -2434,7 +2420,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
 
   Future<void> _editProfile(FileProfile? existing) async {
     FocusManager.instance.primaryFocus?.unfocus();
-    final result = await showModalBottomSheet<FileProfileEditResult>(
+    final result = await showAppBottomSheet<FileProfileEditResult>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -3359,6 +3345,84 @@ class _ScannerOverlay extends StatelessWidget {
   }
 }
 
+/// Imagem da câmara no browser. O elemento <video> ocupa a caixa toda com
+/// object-fit: cover (ver o plugin web), por isso os cantos dos códigos,
+/// em pixels do vídeo, convertem-se para o ecrã com a mesma conta "cover".
+class _WebCameraFeed extends StatefulWidget {
+  const _WebCameraFeed({
+    required this.controller,
+    required this.onCapture,
+    required this.describeError,
+  });
+
+  final MobileScannerController controller;
+  final ValueChanged<BarcodeCapture> onCapture;
+  final String Function(MobileScannerException?) describeError;
+
+  @override
+  State<_WebCameraFeed> createState() => _WebCameraFeedState();
+}
+
+class _WebCameraFeedState extends State<_WebCameraFeed> {
+  StreamSubscription<BarcodeCapture>? _subscription;
+
+  void _listen() {
+    _subscription = widget.controller.barcodes.listen(
+      (capture) => widget.onCapture(capture),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebCameraFeed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      unawaited(_subscription?.cancel());
+      _listen();
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<MobileScannerState>(
+      valueListenable: widget.controller,
+      builder: (context, state, child) {
+        if (state.error != null) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Text(
+                widget.describeError(state.error),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          );
+        }
+        return AnimatedOpacity(
+          opacity: state.isRunning ? 1 : 0,
+          duration: const Duration(milliseconds: 300),
+          child: child,
+        );
+      },
+      child: SizedBox.expand(
+        child: MobileScannerPlatform.instance.buildCameraView(),
+      ),
+    );
+  }
+}
+
 /// Última leitura em destaque no painel do leitor.
 class _LastReadCard extends StatelessWidget {
   const _LastReadCard({
@@ -3429,17 +3493,19 @@ class _LastReadCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall,
                 ),
-                Text(
+                AnimatedCount(
                   total == 1 ? '1 embalagem' : '$total embalagens',
                   style: theme.textTheme.bodySmall,
                 ),
               ],
             ),
           ),
-          TextButton.icon(
-            onPressed: onUndo,
-            icon: const Icon(Icons.undo_rounded),
-            label: const Text('Anular'),
+          Pressable(
+            child: TextButton.icon(
+              onPressed: onUndo,
+              icon: const Icon(Icons.undo_rounded),
+              label: const Text('Anular'),
+            ),
           ),
         ],
       ),
@@ -3550,11 +3616,12 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                 ),
                 SizedBox(
                   width: context.s(110),
-                  child: Text(
-                    '+$_add',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.displayMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+                  child: Center(
+                    child: AnimatedCount(
+                      '+$_add',
+                      style: theme.textTheme.displayMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -3574,11 +3641,13 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
               style: theme.textTheme.titleMedium,
             ),
             SizedBox(height: context.s(20)),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-              onPressed: () => Navigator.of(context).pop(_add),
-              icon: const Icon(Icons.add_circle_outline_rounded),
-              label: Text(isRepeat ? 'Sim, juntar $_add' : 'Contar $_add'),
+            Pressable(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+                onPressed: () => Navigator.of(context).pop(_add),
+                icon: const Icon(Icons.add_circle_outline_rounded),
+                label: Text(isRepeat ? 'Sim, juntar $_add' : 'Contar $_add'),
+              ),
             ),
             SizedBox(height: context.s(10)),
             OutlinedButton.icon(
