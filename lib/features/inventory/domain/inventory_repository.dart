@@ -34,6 +34,13 @@ abstract class InventoryRepository {
     String seenWith = '',
   });
   Future<ScanSnapshot?> getSnapshot(String eventId);
+
+  /// Quantas fotos de leituras há e quanto ocupam (bytes), em todos os
+  /// inventários.
+  Future<({int count, int bytes})> snapshotUsage();
+
+  /// Apaga todas as fotos de leituras (as leituras ficam). Devolve quantas.
+  Future<int> deleteAllSnapshots();
   Future<List<InventoryItem>> listItems(String sessionId);
   Future<List<ScanEvent>> listEventsForSession(String sessionId);
   Future<List<ScanEvent>> listRecentEvents(String sessionId, {int limit = 50});

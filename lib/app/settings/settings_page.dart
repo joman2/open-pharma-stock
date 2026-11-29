@@ -58,11 +58,13 @@ class _SettingsPageState extends State<SettingsPage> {
   PwaInstallStatus? _pwaStatus;
   Timer? _pwaStatusTimer;
   bool _exportingCalendar = false;
+  ({int count, int bytes})? _photoUsage;
 
   @override
   void initState() {
     super.initState();
     _refreshCatalogState();
+    _refreshPhotoUsage();
     if (kIsWeb) {
       _refreshPwaStatus();
       _pwaStatusTimer = Timer.periodic(
@@ -157,6 +159,53 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) {
         setState(() => _exportingCalendar = false);
       }
+    }
+  }
+
+  Future<void> _refreshPhotoUsage() async {
+    final usage = await widget.inventoryRepository?.snapshotUsage();
+    if (mounted) setState(() => _photoUsage = usage);
+  }
+
+  static String _photoUsageLabel(({int count, int bytes}) usage) {
+    if (usage.count == 0) return 'Sem fotos guardadas';
+    final size = usage.bytes >= 1024 * 1024
+        ? '${(usage.bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+        : '${(usage.bytes / 1024).ceil()} kB';
+    return usage.count == 1 ? '1 foto · $size' : '${usage.count} fotos · $size';
+  }
+
+  /// As fotos servem para verificação: apagam-se todas de uma vez, sem
+  /// mexer nas leituras nem nas contagens.
+  Future<void> _deleteAllPhotos() async {
+    final repository = widget.inventoryRepository;
+    final usage = _photoUsage;
+    if (repository == null || usage == null || usage.count == 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Apagar todas as fotos?'),
+        content: Text(
+          '${_photoUsageLabel(usage)}. As leituras e as contagens ficam '
+          'como estão.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Apagar fotos'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final deleted = await repository.deleteAllSnapshots();
+    await _refreshPhotoUsage();
+    if (mounted) {
+      _showMessage(deleted == 1 ? '1 foto apagada' : '$deleted fotos apagadas');
     }
   }
 
@@ -627,6 +676,20 @@ class _SettingsPageState extends State<SettingsPage> {
                         value: settings.saveReadPhotos,
                         onChanged: controller.setSaveReadPhotos,
                       ),
+                      if (widget.inventoryRepository != null &&
+                          (settings.saveReadPhotos ||
+                              (_photoUsage?.count ?? 0) > 0))
+                        _OptionRow(
+                          icon: Icons.delete_sweep_outlined,
+                          title: 'Apagar fotos das leituras',
+                          subtitle: _photoUsage == null
+                              ? 'A contar…'
+                              : _photoUsageLabel(_photoUsage!),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: (_photoUsage?.count ?? 0) > 0
+                              ? _deleteAllPhotos
+                              : null,
+                        ),
                     ],
                   ),
                 ),

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Gaveta "Este código não é o CNP": o código de barras lido é o EAN do
-// fabricante; pede-se o CNP (7 dígitos) impresso na caixa, à mão ou por
-// foto. Só aparece uma vez por produto: a ligação fica guardada.
-import 'dart:async';
-import 'dart:convert';
+// fabricante; pede-se o CNP (7 dígitos) impresso na caixa. Só aparece uma
+// vez por produto: a ligação fica guardada.
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' hide Text;
 import 'package:flutter/services.dart';
 
@@ -15,11 +12,6 @@ import '../../../app/ui/motion.dart';
 import '../../../export/cnp_links.dart';
 import '../../../export/inventory_exporter.dart';
 import '../../../l10n/localized_text.dart';
-import '../../medication_catalog/photo/box_ocr_service.dart';
-
-/// Leitura de fotos disponível nesta build (web com OCR ligado).
-bool get cnpPhotoAvailable =>
-    kIsWeb && const bool.fromEnvironment('ENABLE_BOX_OCR');
 
 /// Devolve o CNP escrito (7 dígitos) ou null se a pessoa escolheu "Agora não".
 Future<String?> askCnp(
@@ -43,7 +35,6 @@ class CnpSheet extends StatefulWidget {
     required this.name,
     required this.productCode,
     this.progress,
-    this.ocr,
   });
 
   final String name;
@@ -51,7 +42,6 @@ class CnpSheet extends StatefulWidget {
 
   /// Ex.: "2 de 3" quando se pedem vários seguidos na exportação.
   final String? progress;
-  final BoxOcrService? ocr;
 
   @override
   State<CnpSheet> createState() => _CnpSheetState();
@@ -59,9 +49,6 @@ class CnpSheet extends StatefulWidget {
 
 class _CnpSheetState extends State<CnpSheet> {
   final _controller = TextEditingController();
-  BoxOcrService? _ocr;
-  bool _readingPhoto = false;
-  String _photoMessage = '';
 
   bool get _valid => CnpLinks.isValidCnp(_controller.text);
 
@@ -73,35 +60,8 @@ class _CnpSheetState extends State<CnpSheet> {
 
   @override
   void dispose() {
-    unawaited(_ocr?.cancel());
     _controller.dispose();
     super.dispose();
-  }
-
-  Future<void> _readFromPhoto() async {
-    final ocr = _ocr ??= widget.ocr ?? createBoxOcrService();
-    setState(() {
-      _readingPhoto = true;
-      _photoMessage = 'A ler a foto…';
-    });
-    String? cnp;
-    try {
-      final raw = await ocr.pickAndRecognize().timeout(
-        const Duration(seconds: 60),
-      );
-      final text = (jsonDecode(raw) as Map<String, dynamic>)['text'];
-      cnp = CnpLinks.fromPhotoText(text is String ? text : '');
-    } catch (_) {
-      cnp = null;
-    }
-    if (!mounted) return;
-    setState(() {
-      _readingPhoto = false;
-      _photoMessage = cnp == null
-          ? 'Não encontrei o CNP na foto. Escreva-o.'
-          : 'CNP lido na foto. Confirme.';
-      if (cnp != null) _controller.text = cnp;
-    });
   }
 
   @override
@@ -142,7 +102,7 @@ class _CnpSheetState extends State<CnpSheet> {
             TextField(
               key: const Key('cnp-field'),
               controller: _controller,
-              autofocus: !cnpPhotoAvailable,
+              autofocus: true,
               keyboardType: TextInputType.number,
               inputFormatters: [
                 FilteringTextInputFormatter.digitsOnly,
@@ -160,28 +120,6 @@ class _CnpSheetState extends State<CnpSheet> {
                 if (_valid) Navigator.of(context).pop(_controller.text);
               },
             ),
-            if (cnpPhotoAvailable || widget.ocr != null) ...[
-              SizedBox(height: context.s(10)),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-                onPressed: _readingPhoto ? null : _readFromPhoto,
-                icon: _readingPhoto
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.photo_camera_outlined),
-                label: const Text('Ler da foto', maxLines: 1),
-              ),
-              if (_photoMessage.isNotEmpty) ...[
-                SizedBox(height: context.s(6)),
-                Text(
-                  _photoMessage,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall,
-                ),
-              ],
-            ],
             SizedBox(height: context.s(16)),
             Pressable(
               child: FilledButton.icon(

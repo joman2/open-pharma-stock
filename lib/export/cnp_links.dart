@@ -45,14 +45,4 @@ class CnpLinks {
     next[productCode] = cnp;
     await _preferences.setString(storageKey, jsonEncode(next));
   }
-
-  /// CNP que aparece no texto de uma foto da caixa ("CNP 7479535",
-  /// "N.º Reg. 7479535", "NN 7479535").
-  static String? fromPhotoText(String text) {
-    final labelled = RegExp(
-      r'(?:CNP|C\.N\.P\.|N\.?\s*N\.?|N\.?º\s*(?:de\s*)?Reg(?:isto)?\.?)\D{0,4}(\d{7})(?!\d)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    return labelled?.group(1);
-  }
 }

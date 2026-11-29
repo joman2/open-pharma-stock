@@ -208,7 +208,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
         id: 'general.export',
         page: live ? AppTourPage.export : AppTourPage.sessions,
         title: 'Enviar ao Sifarma',
-        description: 'No fim, toque em Exportar e depois em Transferir.',
+        description: 'No fim, toque em Exportar.',
         targetId: live ? AppTourTargetId.exportFormatSection : null,
         enterActionId: live ? AppTourActionId.openExport : null,
       ),
@@ -416,9 +416,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
     AppTourStep(
       id: 'export.save',
       page: AppTourPage.export,
-      title: 'Transferir',
+      title: 'Exportar',
       description:
-          'Transfira o ficheiro, ou toque em Enviar para o mandar por email.',
+          'Guarda o ficheiro no telemóvel, ou toque em Enviar para o mandar por email.',
       targetId: AppTourTargetId.exportSaveButton,
     ),
   ];

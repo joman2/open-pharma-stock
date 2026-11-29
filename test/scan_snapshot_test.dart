@@ -33,6 +33,14 @@ void main() {
         expect(snapshot?.jpeg, [0xff, 0xd8, 0xff]);
         expect(snapshot?.seenWith, 'DataMatrix NN 3761988');
 
+        expect(await repository.snapshotUsage(), (count: 1, bytes: 3));
+        expect(await repository.deleteAllSnapshots(), 1);
+        expect(await repository.getSnapshot(event.id), isNull);
+        expect(await repository.snapshotUsage(), (count: 0, bytes: 0));
+        // A leitura continua contada.
+        expect((await repository.listItems(session.id)).single.qty, 1);
+
+        await repository.saveSnapshot(eventId: event.id, sessionId: session.id);
         await repository.deleteSession(session.id);
         expect(await repository.getSnapshot(event.id), isNull);
       },

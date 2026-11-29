@@ -2778,7 +2778,8 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     final outcome = await action!(_format, _mode, _templateController.text);
     if (!mounted) return;
     final message = switch (outcome) {
-      ExportOutcome.downloaded => 'Ficheiro transferido',
+      ExportOutcome.downloaded =>
+        kIsWeb ? 'Ficheiro guardado nas Transferências' : 'Ficheiro guardado',
       ExportOutcome.shared => 'Ficheiro enviado',
       ExportOutcome.cancelled => null,
     };
@@ -3233,7 +3234,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                           ),
                           onPressed: _save,
                           icon: const Icon(Icons.download_rounded),
-                          label: const Text('Transferir', maxLines: 1),
+                          label: const Text('Exportar', maxLines: 1),
                         ),
                       ),
                     ),

@@ -111,6 +111,22 @@ class InMemoryInventoryRepository implements InventoryRepository {
       _snapshots[eventId]?.$2;
 
   @override
+  Future<({int count, int bytes})> snapshotUsage() async => (
+    count: _snapshots.length,
+    bytes: _snapshots.values.fold<int>(
+      0,
+      (total, value) => total + (value.$2.jpeg?.length ?? 0),
+    ),
+  );
+
+  @override
+  Future<int> deleteAllSnapshots() async {
+    final count = _snapshots.length;
+    _snapshots.clear();
+    return count;
+  }
+
+  @override
   Future<RegisterScanResult> registerScan({
     required String sessionId,
     required String raw,

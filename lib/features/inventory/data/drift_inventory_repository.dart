@@ -266,6 +266,21 @@ class DriftInventoryRepository implements InventoryRepository {
   }
 
   @override
+  Future<({int count, int bytes})> snapshotUsage() async {
+    final row = await db
+        .customSelect(
+          'SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(jpeg)), 0) AS b '
+          'FROM scan_snapshots',
+          readsFrom: {db.scanSnapshots},
+        )
+        .getSingle();
+    return (count: row.read<int>('c'), bytes: row.read<int>('b'));
+  }
+
+  @override
+  Future<int> deleteAllSnapshots() => db.delete(db.scanSnapshots).go();
+
+  @override
   Future<NormalizedScan> resolveProduct({
     required String sessionId,
     required String raw,

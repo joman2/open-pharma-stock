@@ -25,15 +25,6 @@ void main() {
     expect(links.all, hasLength(1));
   });
 
-  test('lê o CNP do texto da foto da caixa', () {
-    expect(
-      CnpLinks.fromPhotoText('44459519 - TD517534 - ACC012 - CNP 7479535'),
-      '7479535',
-    );
-    expect(CnpLinks.fromPhotoText('N.º Reg. 5440987'), '5440987');
-    expect(CnpLinks.fromPhotoText('Lote 1234567 7613035318809'), isNull);
-  });
-
   test('o Sifarma recebe o CNP guardado para o EAN', () async {
     final links = await _links();
     final repository = InMemoryInventoryRepository();
@@ -85,6 +76,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Este código não é o CNP'), findsOneWidget);
     expect(find.textContaining('7613035318809'), findsOneWidget);
+    expect(find.text('Ler da foto'), findsNothing);
 
     await tester.enterText(find.byKey(const Key('cnp-field')), '74795');
     await tester.pump();
