@@ -418,7 +418,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       page: AppTourPage.export,
       title: 'Exportar',
       description:
-          'Guarda o ficheiro no telemóvel, ou toque em Enviar para o mandar por email.',
+          'Guarda o ficheiro e abre logo o envio por email ou WhatsApp.',
       targetId: AppTourTargetId.exportSaveButton,
     ),
   ];

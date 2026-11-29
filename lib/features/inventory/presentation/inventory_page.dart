@@ -1380,9 +1380,9 @@ class _InventoryPageState extends State<InventoryPage>
     }
   }
 
-  /// Transfere o ficheiro ou, com [share], abre a folha de partilha do
-  /// telemóvel (email, WhatsApp, Drive). Devolve o que aconteceu, para a
-  /// página dizer "Ficheiro transferido" só quando foi mesmo.
+  /// Guarda o ficheiro (Transferências) e, com [share], abre a seguir a
+  /// folha de partilha do telemóvel (email, WhatsApp, Drive). Devolve o que
+  /// aconteceu, para a página dizer só o que foi mesmo feito.
   Future<ExportOutcome> _saveExport(
     ExportFormat format,
     ExportMode mode,
@@ -1411,17 +1411,6 @@ class _InventoryPageState extends State<InventoryPage>
     // O ficheiro tem o nome do inventário (inventário), ex.: "Prateleira A.txt".
     final fileName = '${exportFileBaseName(widget.session.name)}.$extension';
     final mimeType = extension == 'csv' ? 'text/csv' : 'text/plain';
-    if (share) {
-      switch (await shareTextFile(fileName, content, mimeType)) {
-        case ShareOutcome.shared:
-          return ExportOutcome.shared;
-        case ShareOutcome.cancelled:
-          return ExportOutcome.cancelled;
-        case ShareOutcome.unsupported:
-        case ShareOutcome.failed:
-          break; // Sem partilha: transfere.
-      }
-    }
     String target = fileName;
     if (!kIsWeb) {
       final location = await getSaveLocation(suggestedName: fileName);
@@ -1432,6 +1421,12 @@ class _InventoryPageState extends State<InventoryPage>
     }
     // No browser não há diálogo "guardar como": o nome vai no download.
     await createInventoryExportFileStore().save(target, content, mimeType);
+    // Depois de guardado, abre logo a partilha (email, WhatsApp...). Fechar a
+    // partilha não faz mal: o ficheiro já está nas Transferências.
+    if (share && canShareFiles()) {
+      final shared = await shareTextFile(fileName, content, mimeType);
+      if (shared == ShareOutcome.shared) return ExportOutcome.shared;
+    }
     return ExportOutcome.downloaded;
   }
 
@@ -2697,7 +2692,7 @@ class ExportFlowPage extends StatefulWidget {
   )
   onSave;
 
-  /// Enviar pela folha de partilha (só aparece onde o browser a tem).
+  /// Guardar e depois abrir a folha de partilha (onde o browser a tem).
   final Future<ExportOutcome> Function(
     ExportFormat format,
     ExportMode mode,
@@ -2780,7 +2775,7 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     final message = switch (outcome) {
       ExportOutcome.downloaded =>
         kIsWeb ? 'Ficheiro guardado nas Transferências' : 'Ficheiro guardado',
-      ExportOutcome.shared => 'Ficheiro enviado',
+      ExportOutcome.shared => 'Guardado nas Transferências e enviado',
       ExportOutcome.cancelled => null,
     };
     if (message != null) {
@@ -3211,19 +3206,6 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                     ),
                   ),
                   SizedBox(width: context.s(10)),
-                  if (widget.onShare != null && canShareFiles()) ...[
-                    Pressable(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 52),
-                        ),
-                        onPressed: () => _save(share: true),
-                        icon: const Icon(Icons.send_outlined),
-                        label: const Text('Enviar', maxLines: 1),
-                      ),
-                    ),
-                    SizedBox(width: context.s(10)),
-                  ],
                   Expanded(
                     child: TourTargetAnchor(
                       targetId: AppTourTargetId.exportSaveButton,
@@ -3232,8 +3214,8 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(0, 52),
                           ),
-                          onPressed: _save,
-                          icon: const Icon(Icons.download_rounded),
+                          onPressed: () => _save(share: widget.onShare != null),
+                          icon: const Icon(Icons.ios_share_rounded),
                           label: const Text('Exportar', maxLines: 1),
                         ),
                       ),

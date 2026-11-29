@@ -10,8 +10,9 @@
 - Product page simplified: name, number of boxes, CNP/EAN and only the known
   details; links, missing fields and the data source fold into "Mais
   informação"; readings are compact rows that open the photo and full code.
-- "Exportar" is a labelled button; the export page has "Exportar" (saves the
-  file to Transferências) and, on phones that support it, "Enviar" (email, WhatsApp, Drive...).
+- "Exportar" is a labelled button; the export page's single "Exportar" saves
+  the file to Transferências and then opens the phone's share sheet (email,
+  WhatsApp, Drive...) where available.
 - Manufacturer barcodes (EAN) are not the CNP: the first time one is read
   without a known CNP the app says so and asks for the 7-digit CNP once
   (typed or read from a photo of the box); it is kept on the phone and used
