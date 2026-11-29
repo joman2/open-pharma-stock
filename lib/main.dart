@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app/app.dart';
 import 'app/backup/app_backup_service.dart';
 import 'app/settings/app_settings.dart';
+import 'export/cnp_links.dart';
 import 'export/inventory_exporter.dart';
 import 'features/inventory/data/app_database.dart';
 import 'features/inventory/data/drift_inventory_repository.dart';
@@ -58,6 +59,7 @@ Future<void> main() async {
   final exporter = InventoryExporter(
     repository: repository,
     enrichmentService: medicationEnrichmentService,
+    cnpLinks: CnpLinks(preferences),
   );
   final backupService = AppBackupService(
     database: database,

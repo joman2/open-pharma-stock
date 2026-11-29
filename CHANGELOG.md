@@ -2,6 +2,11 @@
 
 ## Unreleased - Web/PWA
 
+- Manufacturer barcodes (EAN) are not the CNP: the first time one is read
+  without a known CNP the app says so and asks for the 7-digit CNP once
+  (typed or read from a photo of the box); it is kept on the phone and used
+  in the Sifarma file. A DataMatrix with the NN teaches it automatically. At
+  export, missing CNPs can be written in straight from the warning.
 - A box read by its DataMatrix and one read by the NN barcode (7 digits) now
   count as the same product, in either order; earlier NN reads join the
   DataMatrix product as soon as it is read.

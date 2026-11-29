@@ -37,6 +37,7 @@ import '../../medication_catalog/domain/medication_enrichment_service.dart';
 import '../../medication_catalog/domain/models.dart';
 import '../domain/inventory_repository.dart';
 import '../domain/models.dart';
+import 'cnp_sheet.dart';
 import 'file_profile_editor.dart';
 import 'product_detail_page.dart';
 
@@ -129,6 +130,9 @@ class _InventoryPageState extends State<InventoryPage>
     reverseDuration: const Duration(milliseconds: 260),
   );
   final List<TrackedCode> _pendingLinear = [];
+
+  /// Produtos cujo CNP a pessoa deixou para depois neste inventário.
+  final Set<String> _cnpAskedLater = {};
   Timer? _linearSettleTimer;
   Future<void> _scanJobs = Future.value();
   late final ValueNotifier<_ScannerOverlayViewState> _scannerOverlay;
@@ -847,6 +851,7 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
 
+      unawaited(_learnCnp(acceptedEvents));
       if (relinked) {
         await Future.wait([_loadItems(), _loadEvents()]);
         if (!mounted) {
@@ -1418,19 +1423,16 @@ class _InventoryPageState extends State<InventoryPage>
     if (skipped.isEmpty || !mounted) {
       return true;
     }
-    final names = [
-      for (final code in skipped.take(5))
-        _displayNameFor(
-          code,
-          _items
-                  .where((item) => item.productCode == code)
-                  .firstOrNull
-                  ?.codeType ??
-              '',
-        ),
-    ];
+    String nameOf(String code) => _displayNameFor(
+      code,
+      _items.where((item) => item.productCode == code).firstOrNull?.codeType ??
+          '',
+    );
+    final names = [for (final code in skipped.take(5)) nameOf(code)];
     final count = skipped.length;
-    final result = await showDialog<bool>(
+    final links = widget.exporter.cnpLinks;
+    final canWrite = links != null && profile.codeDigits == 7;
+    final result = await showDialog<_SkippedChoice>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
@@ -1443,9 +1445,12 @@ class _InventoryPageState extends State<InventoryPage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Não têm o código de ${profile.codeDigits} dígitos '
-              '(o NN da caixa). Normalmente são caixas lidas só pelo '
-              'código de barras.',
+              canWrite
+                  ? 'Não têm o CNP (7 dígitos). O código de barras destas '
+                        'caixas é do fabricante, não é o CNP.'
+                  : 'Não têm o código de ${profile.codeDigits} dígitos '
+                        '(o NN da caixa). Normalmente são caixas lidas só '
+                        'pelo código de barras.',
             ),
             const SizedBox(height: 12),
             for (final name in names) Text('• $name'),
@@ -1454,18 +1459,56 @@ class _InventoryPageState extends State<InventoryPage>
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
+            onPressed: () => Navigator.of(context).pop(_SkippedChoice.cancel),
             child: const Text('Cancelar'),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Guardar na mesma'),
-          ),
+          if (canWrite) ...[
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(context).pop(_SkippedChoice.saveAnyway),
+              child: const Text('Guardar assim'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () =>
+                  Navigator.of(context).pop(_SkippedChoice.writeCnp),
+              child: const Text('Escrever CNP'),
+            ),
+          ] else
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: () =>
+                  Navigator.of(context).pop(_SkippedChoice.saveAnyway),
+              child: const Text('Guardar na mesma'),
+            ),
         ],
       ),
     );
-    return result ?? false;
+    switch (result) {
+      case _SkippedChoice.saveAnyway:
+        return true;
+      case _SkippedChoice.writeCnp:
+        if (!mounted || links == null) return false;
+        var index = 0;
+        for (final code in skipped) {
+          index += 1;
+          if (!mounted) break;
+          final cnp = await askCnp(
+            context,
+            name: nameOf(code),
+            productCode: code,
+            progress: skipped.length > 1 ? '$index de ${skipped.length}' : null,
+          );
+          if (cnp == null || !mounted) break;
+          await links.link(code, cnp);
+        }
+        if (!mounted) return false;
+        // Volta a verificar: se já não falta nenhum, guarda logo.
+        return _confirmSkippedProducts(profile);
+      case _SkippedChoice.cancel:
+      case null:
+        return false;
+    }
   }
 
   ExportFormat _mapExportPreference(ExportPreference preference) {
@@ -1658,6 +1701,7 @@ class _InventoryPageState extends State<InventoryPage>
       await _readFeedback(success: false);
       return;
     }
+    unawaited(_learnCnp([event]));
     if (outcome.relinked > 0) {
       // Caixas deste NN já lidas pelo código de barras juntaram-se a este
       // produto: a lista volta a vir da base de dados.
@@ -1685,6 +1729,10 @@ class _InventoryPageState extends State<InventoryPage>
       raw: raw,
       formatHint: format,
     );
+    if (!mounted) {
+      return;
+    }
+    await _askCnpIfMissing(normalized, tracks);
     if (!mounted) {
       return;
     }
@@ -1766,6 +1814,57 @@ class _InventoryPageState extends State<InventoryPage>
     );
     _announceRead(events.last, added: events.length, total: total);
     await _readFeedback(success: true);
+  }
+
+  /// DataMatrix com GTIN e NN (AI 714): fica a saber o CNP desse GTIN, para
+  /// o código de barras EAN da mesma caixa não voltar a pedir.
+  Future<void> _learnCnp(Iterable<ScanEvent> events) async {
+    final links = widget.exporter.cnpLinks;
+    if (links == null) return;
+    for (final event in events) {
+      final cnp = cnpFromGs1(event.raw);
+      if (cnp != null && event.codeType == CodeType.gtin) {
+        await links.link(event.productCode, cnp);
+      }
+    }
+  }
+
+  /// Código de barras do fabricante (EAN) sem CNP conhecido: avisa que não é
+  /// o CNP e pede-o uma vez. "Agora não" só volta a perguntar na exportação.
+  Future<void> _askCnpIfMissing(
+    NormalizedScan product,
+    List<TrackedCode> tracks,
+  ) async {
+    final links = widget.exporter.cnpLinks;
+    final code = product.productCode;
+    if (links == null ||
+        (product.codeType != CodeType.gtin &&
+            product.codeType != CodeType.ean) ||
+        links.cnpFor(code) != null ||
+        _cnpAskedLater.contains(code)) {
+      return;
+    }
+    final known = await widget.exporter.cnpByProduct(widget.session.id);
+    if (!mounted || known[code] != null) {
+      return;
+    }
+    _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity);
+    _isRegistering = true;
+    String? cnp;
+    try {
+      cnp = await askCnp(
+        context,
+        name: _displayNameFor(code, product.codeType),
+        productCode: code,
+      );
+    } finally {
+      _isRegistering = false;
+    }
+    if (cnp == null) {
+      _cnpAskedLater.add(code);
+      return;
+    }
+    await links.link(code, cnp);
   }
 
   void _announceRead(
@@ -3764,6 +3863,8 @@ class _SessionSettingsSheetState extends State<_SessionSettingsSheet> {
 /// Pergunta simples quando um código de barras se repete:
 /// "Já tem 3. Juntar mais?" — ou foi engano (lida a mesma caixa).
 /// Devolve quantas embalagens juntar (0 ou null = não mexer).
+enum _SkippedChoice { cancel, saveAnyway, writeCnp }
+
 class _BarcodeQuantitySheet extends StatefulWidget {
   const _BarcodeQuantitySheet({
     required this.name,

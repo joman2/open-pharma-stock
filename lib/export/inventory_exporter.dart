@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'cnp_links.dart';
 import 'file_profile.dart';
 
 import '../core/gs1/scan_normalizer.dart';
@@ -14,10 +15,37 @@ class InventoryExporter {
   InventoryExporter({
     required this.repository,
     required this.enrichmentService,
+    this.cnpLinks,
   });
 
   final InventoryRepository repository;
   final MedicationEnrichmentService enrichmentService;
+
+  /// Ligações EAN → CNP aprendidas no telemóvel (null nos testes antigos).
+  final CnpLinks? cnpLinks;
+
+  /// CNP de cada produto do inventário: o do DataMatrix (AI 714), o que foi
+  /// guardado para esse EAN, ou o próprio código quando já é o NN.
+  Future<Map<String, String>> cnpByProduct(String sessionId) async {
+    final events = await repository.listEventsForSession(sessionId);
+    return cnpByProductFrom(events);
+  }
+
+  Map<String, String> cnpByProductFrom(Iterable<ScanEvent> events) {
+    final links = cnpLinks?.all ?? const <String, String>{};
+    final result = <String, String>{};
+    for (final event in events) {
+      if (event.isDeleted) continue;
+      final cnp =
+          cnpFromRaw(event.raw) ??
+          links[event.productCode] ??
+          (RegExp(r'^\d{7}$').hasMatch(event.productCode)
+              ? event.productCode
+              : null);
+      if (cnp != null) result[event.productCode] = cnp;
+    }
+    return result;
+  }
 
   Future<String> exportCsv(String sessionId) async {
     final summary = await _buildSessionSummary(sessionId);
@@ -128,13 +156,7 @@ class InventoryExporter {
   Future<List<({String code, String productCode, int quantity})>>
   _fixedWidthRows(String sessionId) async {
     final items = await repository.listItems(sessionId);
-    final events = await repository.listEventsForSession(sessionId);
-    final cnpByCode = <String, String>{};
-    for (final event in events) {
-      if (event.isDeleted) continue;
-      final cnp = cnpFromRaw(event.raw);
-      if (cnp != null) cnpByCode[event.productCode] = cnp;
-    }
+    final cnpByCode = await cnpByProduct(sessionId);
     return [
       for (final item in items)
         (
@@ -285,12 +307,10 @@ class InventoryExporter {
     final items = await repository.listItems(sessionId);
     final events = await repository.listEventsForSession(sessionId);
     final latestEventByCode = <String, ScanEvent>{};
-    final cnpByCode = <String, String>{};
     for (final event in events) {
       latestEventByCode[event.productCode] = event;
-      final cnp = event.isDeleted ? null : cnpFromRaw(event.raw);
-      if (cnp != null) cnpByCode[event.productCode] = cnp;
     }
+    final cnpByCode = cnpByProductFrom(events);
 
     final rows = <InventoryExportRow>[];
     for (final item in items) {
@@ -303,11 +323,7 @@ class InventoryExporter {
       rows.add(
         InventoryExportRow(
           code: item.productCode,
-          cnp:
-              cnpByCode[item.productCode] ??
-              (RegExp(r'^\d{7}$').hasMatch(item.productCode)
-                  ? item.productCode
-                  : null),
+          cnp: cnpByCode[item.productCode],
           name: metadata?.displayName ?? item.productCode,
           quantity: item.qty,
           expiry: _formatExpiry(event?.expiry),
