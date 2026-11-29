@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'file_profile.dart';
 
-import '../core/gs1/gs1_parser.dart';
+import '../core/gs1/scan_normalizer.dart';
 
 import '../features/inventory/domain/inventory_repository.dart';
 import '../features/inventory/domain/models.dart';
@@ -160,12 +160,7 @@ class InventoryExporter {
   }
 
   /// CNP (registo nacional PT, AI 714 do DataMatrix), 7 dígitos.
-  static String? cnpFromRaw(String raw) {
-    final value = Gs1Parser().parse(raw).extras['714'];
-    final digits = value?.replaceAll(RegExp(r'\D'), '');
-    if (digits == null || !RegExp(r'^\d{7}$').hasMatch(digits)) return null;
-    return digits;
-  }
+  static String? cnpFromRaw(String raw) => cnpFromGs1(raw);
 
   /// Uma linha por código, sem separador nem cabeçalho, campos com zeros à
   /// esquerda até aos dígitos do perfil, fim de linha CRLF. Códigos iguais

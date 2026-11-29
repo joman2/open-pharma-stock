@@ -14,6 +14,19 @@ class NormalizedScan {
   final String codeType;
 }
 
+/// CNP (número de registo PT, AI 714) que um DataMatrix GS1 traz, 7 dígitos.
+String? cnpFromGs1(String raw) {
+  final value = Gs1Parser().parse(raw.trim()).extras['714'];
+  final digits = value?.replaceAll(RegExp(r'\D'), '');
+  if (digits == null || !RegExp(r'^\d{7}$').hasMatch(digits)) return null;
+  return digits;
+}
+
+/// Código de produto que é o próprio CNP (código de barras do NN, 7 dígitos).
+bool isPlainCnp(String productCode, String codeType) =>
+    (codeType == CodeType.raw || codeType == CodeType.ptReg) &&
+    RegExp(r'^\d{7}$').hasMatch(productCode);
+
 NormalizedScan normalizeScan(String raw, {String? formatHint}) {
   final cleaned = raw.trim();
   final parsed = Gs1Parser().parse(cleaned);

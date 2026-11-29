@@ -767,7 +767,11 @@ class _InventoryPageState extends State<InventoryPage>
 
     try {
       final acceptedEvents = <ScanEvent>[];
-      final normalized = normalizeScan(result.raw, formatHint: result.format);
+      final normalized = await widget.repository.resolveProduct(
+        sessionId: widget.session.id,
+        raw: result.raw,
+        formatHint: result.format,
+      );
       final isDataMatrix = result.format == 'DATA_MATRIX';
       final existingQuantity = _items
           .where(
@@ -801,12 +805,14 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
       var duplicateSerial = false;
+      var relinked = false;
       for (var index = 0; index < additions; index += 1) {
         final outcome = await widget.repository.registerScan(
           sessionId: widget.session.id,
           raw: result.raw,
           formatHint: result.format,
         );
+        relinked = relinked || outcome.relinked > 0;
         if (outcome.wasDuplicateSerial) {
           duplicateSerial = true;
           break;
@@ -841,7 +847,14 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
 
-      _applyAcceptedScans(acceptedEvents);
+      if (relinked) {
+        await Future.wait([_loadItems(), _loadEvents()]);
+        if (!mounted) {
+          return;
+        }
+      } else {
+        _applyAcceptedScans(acceptedEvents);
+      }
       final registeredCount = acceptedEvents.length;
       _setScannerVisualState(
         ScannerVisualState.read,
@@ -1645,7 +1658,16 @@ class _InventoryPageState extends State<InventoryPage>
       await _readFeedback(success: false);
       return;
     }
-    _applyAcceptedScans([event]);
+    if (outcome.relinked > 0) {
+      // Caixas deste NN já lidas pelo código de barras juntaram-se a este
+      // produto: a lista volta a vir da base de dados.
+      await Future.wait([_loadItems(), _loadEvents()]);
+      if (!mounted) {
+        return;
+      }
+    } else {
+      _applyAcceptedScans([event]);
+    }
     final total = _quantityFor(event.productCode, event.codeType);
     _tracker.setStatus(
       [track],
@@ -1658,7 +1680,14 @@ class _InventoryPageState extends State<InventoryPage>
 
   Future<void> _registerLinear(String raw, List<TrackedCode> tracks) async {
     final format = tracks.first.format;
-    final normalized = normalizeScan(raw, formatHint: format);
+    final normalized = await widget.repository.resolveProduct(
+      sessionId: widget.session.id,
+      raw: raw,
+      formatHint: format,
+    );
+    if (!mounted) {
+      return;
+    }
     final existing = _quantityFor(normalized.productCode, normalized.codeType);
     var additions = tracks.length;
     final mode =

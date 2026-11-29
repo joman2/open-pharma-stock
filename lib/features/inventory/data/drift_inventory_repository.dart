@@ -162,11 +162,33 @@ class DriftInventoryRepository implements InventoryRepository {
         }
       }
 
-      final normalized = normalizeScan(raw, formatHint: formatHint);
-      final productCode = gtinForDedupe ?? normalized.productCode;
-      final codeType = gtinForDedupe != null
-          ? CodeType.gtin
-          : normalized.codeType;
+      final resolved = await resolveProduct(
+        sessionId: sessionId,
+        raw: raw,
+        formatHint: formatHint,
+      );
+      final productCode = resolved.productCode;
+      final codeType = resolved.codeType;
+      var relinked = 0;
+      final cnp = gtinForDedupe != null ? cnpFromGs1(raw) : null;
+      if (cnp != null) {
+        // Caixas deste NN lidas antes pelo código de barras passam a contar
+        // no mesmo produto do DataMatrix.
+        relinked =
+            await (db.update(db.scanEvents)..where(
+                  (t) =>
+                      t.sessionId.equals(sessionId) &
+                      t.productCode.equals(cnp) &
+                      t.codeType.isIn([CodeType.raw, CodeType.ptReg]) &
+                      t.isDeleted.equals(false),
+                ))
+                .write(
+                  ScanEventsCompanion(
+                    productCode: Value(productCode),
+                    codeType: Value(codeType),
+                  ),
+                );
+      }
       final eventId = _newId();
       await db
           .into(db.scanEvents)
@@ -201,8 +223,49 @@ class DriftInventoryRepository implements InventoryRepository {
           isDeleted: false,
         ),
         wasDuplicateSerial: false,
+        relinked: relinked,
       );
     });
+  }
+
+  @override
+  Future<NormalizedScan> resolveProduct({
+    required String sessionId,
+    required String raw,
+    String? formatHint,
+  }) async {
+    final gtin = _parser.parse(raw).gtin;
+    if (gtin != null) {
+      return NormalizedScan(productCode: gtin, codeType: CodeType.gtin);
+    }
+    final normalized = normalizeScan(raw, formatHint: formatHint);
+    if (!isPlainCnp(normalized.productCode, normalized.codeType)) {
+      return normalized;
+    }
+    final cnp = normalized.productCode;
+    final rows =
+        await (db.select(db.scanEvents)
+              ..where(
+                (t) => t.codeType.equals(CodeType.gtin) & t.raw.like('%$cnp%'),
+              )
+              ..orderBy([
+                (t) => OrderingTerm(
+                  expression: t.createdAt,
+                  mode: OrderingMode.desc,
+                ),
+              ])
+              ..limit(50))
+            .get();
+    final matches = rows.where((row) => cnpFromGs1(row.raw) == cnp).toList();
+    if (matches.isEmpty) return normalized;
+    // O DataMatrix desta sessão primeiro, depois qualquer outro já lido.
+    final match =
+        matches.where((row) => row.sessionId == sessionId).firstOrNull ??
+        matches.first;
+    return NormalizedScan(
+      productCode: match.productCode,
+      codeType: CodeType.gtin,
+    );
   }
 
   @override

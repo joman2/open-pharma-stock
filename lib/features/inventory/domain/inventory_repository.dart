@@ -1,3 +1,4 @@
+import '../../../core/gs1/scan_normalizer.dart';
 import 'models.dart';
 
 abstract class InventoryRepository {
@@ -14,6 +15,14 @@ abstract class InventoryRepository {
   Future<void> deleteSession(String sessionId);
 
   Future<RegisterScanResult> registerScan({
+    required String sessionId,
+    required String raw,
+    String? formatHint,
+  });
+
+  /// Produto onde a leitura fica: o NN lido no código de barras junta-se ao
+  /// GTIN do DataMatrix que traz esse NN (AI 714), se já foi lido.
+  Future<NormalizedScan> resolveProduct({
     required String sessionId,
     required String raw,
     String? formatHint,

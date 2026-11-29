@@ -112,11 +112,37 @@ class InMemoryInventoryRepository implements InventoryRepository {
       }
     }
 
-    final normalized = normalizeScan(raw, formatHint: formatHint);
-    final productCode = gtinForDedupe ?? normalized.productCode;
-    final codeType = gtinForDedupe != null
-        ? CodeType.gtin
-        : normalized.codeType;
+    final resolved = await resolveProduct(
+      sessionId: sessionId,
+      raw: raw,
+      formatHint: formatHint,
+    );
+    final productCode = resolved.productCode;
+    final codeType = resolved.codeType;
+    var relinked = 0;
+    final cnp = gtinForDedupe != null ? cnpFromGs1(raw) : null;
+    if (cnp != null) {
+      for (var i = 0; i < _events.length; i += 1) {
+        final old = _events[i];
+        if (old.sessionId == sessionId &&
+            old.productCode == cnp &&
+            isPlainCnp(old.productCode, old.codeType)) {
+          _events[i] = ScanEvent(
+            id: old.id,
+            sessionId: old.sessionId,
+            productCode: productCode,
+            codeType: codeType,
+            raw: old.raw,
+            serialNumber: old.serialNumber,
+            lot: old.lot,
+            expiry: old.expiry,
+            createdAt: old.createdAt,
+            isDeleted: old.isDeleted,
+          );
+          if (!old.isDeleted) relinked += 1;
+        }
+      }
+    }
     final event = ScanEvent(
       id: _newId(),
       sessionId: sessionId,
@@ -134,7 +160,41 @@ class InMemoryInventoryRepository implements InventoryRepository {
     if (session != null) {
       _touchSession(session);
     }
-    return RegisterScanResult(event: event, wasDuplicateSerial: false);
+    return RegisterScanResult(
+      event: event,
+      wasDuplicateSerial: false,
+      relinked: relinked,
+    );
+  }
+
+  @override
+  Future<NormalizedScan> resolveProduct({
+    required String sessionId,
+    required String raw,
+    String? formatHint,
+  }) async {
+    final gtin = Gs1Parser().parse(raw).gtin;
+    if (gtin != null) {
+      return NormalizedScan(productCode: gtin, codeType: CodeType.gtin);
+    }
+    final normalized = normalizeScan(raw, formatHint: formatHint);
+    if (!isPlainCnp(normalized.productCode, normalized.codeType)) {
+      return normalized;
+    }
+    // O DataMatrix desta sessão primeiro, depois qualquer outro já lido.
+    final candidates = _events.where(
+      (event) =>
+          event.codeType == CodeType.gtin &&
+          cnpFromGs1(event.raw) == normalized.productCode,
+    );
+    final match =
+        candidates.where((event) => event.sessionId == sessionId).firstOrNull ??
+        candidates.firstOrNull;
+    if (match == null) return normalized;
+    return NormalizedScan(
+      productCode: match.productCode,
+      codeType: CodeType.gtin,
+    );
   }
 
   @override

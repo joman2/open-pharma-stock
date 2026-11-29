@@ -62,8 +62,13 @@ class RegisterScanResult {
   const RegisterScanResult({
     required this.event,
     required this.wasDuplicateSerial,
+    this.relinked = 0,
   });
 
   final ScanEvent? event;
   final bool wasDuplicateSerial;
+
+  /// Leituras anteriores do mesmo NN (código de barras) que passaram para o
+  /// produto deste DataMatrix. Se > 0 a lista deve ser recarregada.
+  final int relinked;
 }

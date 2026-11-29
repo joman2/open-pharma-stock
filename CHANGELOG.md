@@ -2,6 +2,9 @@
 
 ## Unreleased - Web/PWA
 
+- A box read by its DataMatrix and one read by the NN barcode (7 digits) now
+  count as the same product, in either order; earlier NN reads join the
+  DataMatrix product as soon as it is read.
 - "Sessão" is now "inventário" everywhere ("Novo inventário", "Exportar
   inventário"); "Novo inventário" suggests the next free name per place
   (Prateleira B, Frigorífico A...) in a sliding row.
