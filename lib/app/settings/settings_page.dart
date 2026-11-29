@@ -622,7 +622,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       _OptionRow(
                         icon: Icons.pin_outlined,
-                        title: 'Perguntar quantidade (código de barras)',
+                        title: 'Perguntar quantidade',
+                        subtitle: 'Nos códigos de barras',
                         trailing: _SelectionPill(
                           _barcodeQuantityPromptLabel(
                             settings.barcodeQuantityPrompt,

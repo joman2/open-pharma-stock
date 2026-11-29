@@ -7,6 +7,7 @@ import 'package:open_pharma_stock/app/theme/app_theme.dart';
 import 'package:open_pharma_stock/app/tour/app_tour_controller.dart';
 import 'package:open_pharma_stock/app/tour/app_tour_overlay.dart';
 import 'package:open_pharma_stock/app/tour/app_tour_scope.dart';
+import 'package:open_pharma_stock/app/tour/app_tour_state.dart';
 import 'package:open_pharma_stock/export/inventory_exporter.dart';
 import 'package:open_pharma_stock/features/inventory/presentation/file_profile_editor.dart';
 import 'package:open_pharma_stock/features/inventory/data/in_memory_inventory_repository.dart';
@@ -45,6 +46,7 @@ void main() {
   pumpSettingsPage(
     WidgetTester tester, {
     Map<String, Object> preferences = const {},
+    InMemoryInventoryRepository? inventoryRepository,
   }) async {
     final harness = await createHarness(preferences: preferences);
     final catalogRepository = TestMedicationCatalogRepository();
@@ -61,6 +63,7 @@ void main() {
               return AppTourOverlay(child: child ?? const SizedBox.shrink());
             },
             home: SettingsPage(
+              inventoryRepository: inventoryRepository,
               backupService: createTestBackupService(
                 settingsController: harness.settings,
               ),
@@ -76,6 +79,44 @@ void main() {
     await tester.pumpAndSettle();
     return harness;
   }
+
+  testWidgets('settings help tour reaches every step on a phone screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final harness = await pumpSettingsPage(
+      tester,
+      preferences: {'scanner.save_read_photos': true},
+      inventoryRepository: InMemoryInventoryRepository(),
+    );
+    final tour = harness.tour;
+
+    Future<void> settle(Future<void> action) async {
+      var done = false;
+      action.whenComplete(() => done = true);
+      for (var i = 0; i < 100 && !done; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(done, isTrue, reason: 'o tutorial não terminou o passo');
+    }
+
+    await settle(tour.startPageTour(AppTourTopic.settings));
+    final total = tour.value.steps.length;
+    final seen = <String>[tour.value.steps[tour.value.stepIndex].id];
+    while (tour.value.isActive && tour.value.stepIndex < total - 1) {
+      expect(tour.value.isBusy, isFalse, reason: 'preso em ${seen.last}');
+      await settle(tour.next());
+      expect(
+        tour.value.isBusy,
+        isFalse,
+        reason: 'preso depois de ${seen.last}',
+      );
+      seen.add(tour.value.steps[tour.value.stepIndex].id);
+    }
+    expect(seen, hasLength(total));
+  });
 
   testWidgets('settings drop rows that only show fixed values', (tester) async {
     await pumpSettingsPage(
@@ -93,13 +134,10 @@ void main() {
   testWidgets('settings set the barcode quantity prompt mode', (tester) async {
     final harness = await pumpSettingsPage(tester);
 
-    expect(
-      find.text('Perguntar quantidade (código de barras)'),
-      findsOneWidget,
-    );
+    expect(find.text('Nos códigos de barras'), findsOneWidget);
     expect(find.text('Sempre'), findsOneWidget);
 
-    await tester.tap(find.text('Perguntar quantidade (código de barras)'));
+    await tester.tap(find.text('Nos códigos de barras'));
     await tester.pumpAndSettle();
     expect(find.text('Nunca'), findsOneWidget);
     await tester.tap(find.text('Só ao repetir'));
@@ -244,6 +282,8 @@ void main() {
 
       await harness.tour.skip();
       await tester.pump();
+      // Deixa terminar as esperas com tempo limite do tutorial.
+      await tester.pump(const Duration(seconds: 5));
 
       expect(harness.tour.value.isActive, isFalse);
       expect(harness.settings.value.tourAutoStartEnabled, isFalse);

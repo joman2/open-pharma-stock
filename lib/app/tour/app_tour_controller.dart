@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../backup/app_backup_service.dart';
@@ -208,8 +210,9 @@ class AppTourController extends ValueNotifier<AppTourState> {
         id: 'general.export',
         page: live ? AppTourPage.export : AppTourPage.sessions,
         title: 'Enviar ao Sifarma',
-        description: 'No fim, toque em Exportar.',
-        targetId: live ? AppTourTargetId.exportFormatSection : null,
+        description:
+            'No fim, toque em Exportar e mande o ficheiro para o computador da farmácia.',
+        targetId: live ? AppTourTargetId.exportSaveButton : null,
         enterActionId: live ? AppTourActionId.openExport : null,
       ),
       const AppTourStep(
@@ -393,16 +396,17 @@ class AppTourController extends ValueNotifier<AppTourState> {
       id: 'export.destination',
       page: AppTourPage.export,
       title: 'Destino',
-      description: 'Escolha o formato; para o Sifarma use Sifarma (TXT).',
+      description:
+          'Sifarma (TXT) já vem escolhido. Outros formatos ficam abaixo.',
       targetId: AppTourTargetId.exportFormatSection,
       allowBack: false,
     ),
     AppTourStep(
       id: 'export.options',
       page: AppTourPage.export,
-      title: 'Opções',
+      title: 'Dígitos',
       description:
-          'Acerte aqui os dígitos que o Sifarma espera, ou edite o seu modelo.',
+          'No Sifarma: código 7 e quantidade 3. Só mude se a farmácia pedir.',
       targetId: AppTourTargetId.exportModeSection,
       optional: true,
     ),
@@ -410,7 +414,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       id: 'export.preview',
       page: AppTourPage.export,
       title: 'Pré-visualizar',
-      description: 'Abra para ver o ficheiro antes de o guardar.',
+      description: 'Abra para ver o ficheiro antes de exportar.',
       targetId: AppTourTargetId.exportPreviewSection,
     ),
     AppTourStep(
@@ -429,7 +433,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       page: AppTourPage.settings,
       title: 'Leitor',
       description:
-          'Escolha quando perguntar quantidades e ligue som, vibração ou lanterna.',
+          'Quando perguntar quantidades, som, vibração, lanterna e fotos das leituras.',
       targetId: AppTourTargetId.settingsReaderSection,
       allowBack: false,
     ),
@@ -486,21 +490,22 @@ class AppTourController extends ValueNotifier<AppTourState> {
       id: 'product_detail.metadata',
       page: AppTourPage.productDetail,
       title: 'Dados do produto',
-      description: 'Mostra o nome, a dosagem e de onde vieram estes dados.',
+      description: 'O nome, quantas caixas contou e os códigos CNP e EAN.',
       targetId: AppTourTargetId.productDetailMetadataCard,
     ),
     AppTourStep(
       id: 'product_detail.links',
       page: AppTourPage.productDetail,
-      title: 'Folheto e RCM',
-      description: 'Abra aqui o folheto informativo e o RCM oficiais.',
+      title: 'Mais informação',
+      description: 'Folheto, RCM, dados em falta e de onde vieram os dados.',
       targetId: AppTourTargetId.productDetailExternalLinksRow,
     ),
     AppTourStep(
       id: 'product_detail.reads',
       page: AppTourPage.productDetail,
       title: 'Leituras',
-      description: 'Cada embalagem lida aparece aqui, com lote e validade.',
+      description:
+          'Cada embalagem lida. Toque numa para ver o lote, a validade e a foto.',
       targetId: AppTourTargetId.productDetailTimelineList,
     ),
     AppTourStep(
@@ -702,14 +707,20 @@ class AppTourController extends ValueNotifier<AppTourState> {
     int maxAttempts = 20,
   }) async {
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!value.isActive) {
+        return false; // Tutorial fechado entretanto.
+      }
       final context = targets.contextOf(targetId);
       if (context != null && context.mounted) {
+        // Com tempo limite: se a página reconstrói a meio (ex.: Definições,
+        // que atualiza o estado da instalação a cada segundo), a animação
+        // pode nunca dizer que acabou e o tutorial ficava preso.
         try {
           await Scrollable.ensureVisible(
             context,
             alignment: 0.5,
             duration: const Duration(milliseconds: 220),
-          );
+          ).timeout(const Duration(milliseconds: 600));
         } catch (_) {}
         await _waitForFrames();
         return true;
@@ -721,7 +732,13 @@ class AppTourController extends ValueNotifier<AppTourState> {
 
   Future<void> _waitForFrames([int count = 2]) async {
     for (var i = 0; i < count; i++) {
-      await WidgetsBinding.instance.endOfFrame;
+      try {
+        await WidgetsBinding.instance.endOfFrame.timeout(
+          const Duration(milliseconds: 200),
+        );
+      } on TimeoutException {
+        // Sem frames (separador em segundo plano): segue na mesma.
+      }
     }
   }
 }

@@ -2,6 +2,9 @@
 
 ## Unreleased - Web/PWA
 
+- Tutorials reviewed on a phone screen: product page and export steps match
+  the new layout, the general tour's export step points at "Exportar", and
+  waiting for a step can no longer hang (time limits, stops when closed).
 - Check mode (Definições › Leitor › "Guardar foto de cada leitura"): each
   counted read keeps a small photo of what the camera saw (~15 kB) and the
   other codes in view, shown on the product page, to tell which box it was.
