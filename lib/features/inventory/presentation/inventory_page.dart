@@ -21,12 +21,15 @@ import '../../../app/tour/app_tour_targets.dart';
 import '../../../app/tour/tour_help_button.dart';
 import '../../../core/gs1/scan_normalizer.dart';
 import '../../../core/sound/sound_player.dart';
+import '../../../export/cnp_links.dart';
 import '../../../export/file_profile.dart';
+import '../../../export/file_share.dart';
 import '../../../export/inventory_exporter.dart';
 import '../../../export/inventory_export_file_store.dart';
 import '../../../scanner/mobile_scanner_engine.dart';
 import '../../../scanner/scanner_engine.dart';
 import 'scanner/overlay_sink.dart';
+import 'scanner/snapshot_source.dart';
 import 'scanner/scan_overlay.dart';
 import 'scanner/scan_tracker.dart';
 import '../../../l10n/localized_text.dart';
@@ -130,6 +133,10 @@ class _InventoryPageState extends State<InventoryPage>
     reverseDuration: const Duration(milliseconds: 260),
   );
   final List<TrackedCode> _pendingLinear = [];
+
+  /// Fotos tiradas no momento da leitura, à espera do registo (por código).
+  final Map<String, ({List<int>? jpeg, String seenWith})> _pendingSnapshots =
+      {};
 
   /// Produtos cujo CNP a pessoa deixou para depois neste inventário.
   final Set<String> _cnpAskedLater = {};
@@ -530,6 +537,7 @@ class _InventoryPageState extends State<InventoryPage>
             enrichmentService: widget.enrichmentService,
             session: widget.session,
             item: _items.first,
+            cnpLinks: widget.exporter.cnpLinks,
           ),
         ),
       );
@@ -1307,6 +1315,8 @@ class _InventoryPageState extends State<InventoryPage>
           initialTemplate: initialTemplate,
           buildPreview: _buildExportPreview,
           onSave: _saveExport,
+          onShare: (format, mode, template) =>
+              _saveExport(format, mode, template, share: true),
           onTemplateSaved: (template) async {
             await _settings?.setCustomTxtTemplate(template);
           },
@@ -1370,18 +1380,22 @@ class _InventoryPageState extends State<InventoryPage>
     }
   }
 
-  Future<void> _saveExport(
+  /// Transfere o ficheiro ou, com [share], abre a folha de partilha do
+  /// telemóvel (email, WhatsApp, Drive). Devolve o que aconteceu, para a
+  /// página dizer "Ficheiro transferido" só quando foi mesmo.
+  Future<ExportOutcome> _saveExport(
     ExportFormat format,
     ExportMode mode,
-    String template,
-  ) async {
+    String template, {
+    bool share = false,
+  }) async {
     final profile = mode == ExportMode.profile
         ? _settings?.value.selectedFileProfile
         : format == ExportFormat.sifarma
         ? (_settings?.value.sifarmaProfile ?? FileProfile.sifarma)
         : null;
     if (profile != null && !await _confirmSkippedProducts(profile)) {
-      return;
+      return ExportOutcome.cancelled;
     }
     final content = await _buildExportPreview(format, mode, template);
     final profileExtension = mode == ExportMode.profile
@@ -1396,20 +1410,29 @@ class _InventoryPageState extends State<InventoryPage>
         };
     // O ficheiro tem o nome do inventário (inventário), ex.: "Prateleira A.txt".
     final fileName = '${exportFileBaseName(widget.session.name)}.$extension';
+    final mimeType = extension == 'csv' ? 'text/csv' : 'text/plain';
+    if (share) {
+      switch (await shareTextFile(fileName, content, mimeType)) {
+        case ShareOutcome.shared:
+          return ExportOutcome.shared;
+        case ShareOutcome.cancelled:
+          return ExportOutcome.cancelled;
+        case ShareOutcome.unsupported:
+        case ShareOutcome.failed:
+          break; // Sem partilha: transfere.
+      }
+    }
     String target = fileName;
     if (!kIsWeb) {
       final location = await getSaveLocation(suggestedName: fileName);
       if (location == null) {
-        return;
+        return ExportOutcome.cancelled;
       }
       target = location.path;
     }
     // No browser não há diálogo "guardar como": o nome vai no download.
-    await createInventoryExportFileStore().save(
-      target,
-      content,
-      extension == 'csv' ? 'text/csv' : 'text/plain',
-    );
+    await createInventoryExportFileStore().save(target, content, mimeType);
+    return ExportOutcome.downloaded;
   }
 
   /// Avisa (em linguagem simples) dos produtos que não cabem no ficheiro,
@@ -1583,6 +1606,20 @@ class _InventoryPageState extends State<InventoryPage>
     }
     final ready = _tracker.update(detections, DateTime.now());
     _publishScannerHeadline();
+    if (ready.isNotEmpty && (_settings?.value.saveReadPhotos ?? false)) {
+      // Modo de verificação: a foto é tirada já, enquanto a caixa está à
+      // vista; guarda-se quando a leitura ficar registada.
+      final jpeg = takeScannerSnapshot();
+      final visible = [for (final t in _tracker.tracks) t.raw];
+      for (final track in ready) {
+        _pendingSnapshots[track.raw] = (
+          jpeg: jpeg,
+          seenWith: _describeCodes(
+            visible.where((raw) => raw != track.raw).toSet(),
+          ),
+        );
+      }
+    }
     for (final track in ready) {
       if (track.isDataMatrix) {
         _enqueueScanJob(() => _registerDataMatrix(track));
@@ -1702,6 +1739,7 @@ class _InventoryPageState extends State<InventoryPage>
       return;
     }
     unawaited(_learnCnp([event]));
+    unawaited(_saveSnapshotFor(track.raw, event));
     if (outcome.relinked > 0) {
       // Caixas deste NN já lidas pelo código de barras juntaram-se a este
       // produto: a lista volta a vir da base de dados.
@@ -1803,6 +1841,7 @@ class _InventoryPageState extends State<InventoryPage>
       await _readFeedback(success: false);
       return;
     }
+    unawaited(_saveSnapshotFor(raw, events.first));
     _applyAcceptedScans(events);
     final total = existing + events.length;
     _tracker.setStatus(
@@ -1814,6 +1853,40 @@ class _InventoryPageState extends State<InventoryPage>
     );
     _announceRead(events.last, added: events.length, total: total);
     await _readFeedback(success: true);
+  }
+
+  Future<void> _saveSnapshotFor(String raw, ScanEvent event) async {
+    final snapshot = _pendingSnapshots.remove(raw);
+    if (snapshot == null) return;
+    try {
+      await widget.repository.saveSnapshot(
+        eventId: event.id,
+        sessionId: event.sessionId,
+        jpeg: snapshot.jpeg,
+        seenWith: snapshot.seenWith,
+      );
+    } catch (error) {
+      _scannerLog('snapshot_failed $error');
+    }
+  }
+
+  /// "EAN 7613035318809 · DataMatrix NN 3761988" para os códigos à vista.
+  static String _describeCodes(Iterable<String> raws) {
+    return raws
+        .map((raw) {
+          final cnp = cnpFromGs1(raw);
+          final normalized = normalizeScan(raw);
+          if (normalized.codeType == CodeType.gtin && raw.length > 14) {
+            return cnp != null
+                ? 'DataMatrix NN $cnp'
+                : 'DataMatrix ${InventoryExporter.gtinForDisplay(normalized.productCode) ?? normalized.productCode}';
+          }
+          final shown =
+              InventoryExporter.gtinForDisplay(normalized.productCode) ??
+              normalized.productCode;
+          return CnpLinks.isValidCnp(shown) ? 'NN $shown' : 'EAN $shown';
+        })
+        .join(' · ');
   }
 
   /// DataMatrix com GTIN e NN (AI 714): fica a saber o CNP desse GTIN, para
@@ -2129,6 +2202,7 @@ class _InventoryPageState extends State<InventoryPage>
                       enrichmentService: widget.enrichmentService,
                       session: widget.session,
                       item: item,
+                      cnpLinks: widget.exporter.cnpLinks,
                     ),
                   ),
                 );
@@ -2255,45 +2329,13 @@ class _InventoryPageState extends State<InventoryPage>
               sliver: SliverList.list(
                 children: [
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       IconButton(
                         onPressed: () => Navigator.of(context).pop(),
                         icon: const Icon(Icons.arrow_back),
                       ),
-                      SizedBox(width: context.s(8)),
-                      Expanded(
-                        child: _isSearching
-                            ? TextField(
-                                controller: _searchController,
-                                autofocus: true,
-                                decoration: InputDecoration(
-                                  hintText: context.tr('Filtrar produtos...'),
-                                  prefixIcon: Icon(Icons.search),
-                                ),
-                              )
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  MarqueeText(
-                                    widget.session.name,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.titleLarge,
-                                  ),
-                                  SizedBox(height: context.s(3)),
-                                  Text(
-                                    'A contar...',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodyMedium,
-                                  ),
-                                ],
-                              ),
-                      ),
-                      SizedBox(width: context.s(8)),
+                      const Spacer(),
                       const TourHelpButton(topic: AppTourTopic.inventory),
                       TourTargetAnchor(
                         targetId: AppTourTargetId.inventorySearchButton,
@@ -2310,12 +2352,20 @@ class _InventoryPageState extends State<InventoryPage>
                       ),
                       TourTargetAnchor(
                         targetId: AppTourTargetId.inventoryExportButton,
-                        child: SizedBox.square(
-                          dimension: context.s(48),
-                          child: IconButton(
-                            tooltip: context.tr('Exportar dados'),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: context.s(4),
+                          ),
+                          child: FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 40),
+                              padding: EdgeInsets.symmetric(
+                                horizontal: context.s(12),
+                              ),
+                            ),
                             onPressed: _isExporting ? null : _openExportFlow,
-                            icon: const Icon(Icons.file_download_outlined),
+                            icon: const Icon(Icons.ios_share_rounded, size: 18),
+                            label: const Text('Exportar', maxLines: 1),
                           ),
                         ),
                       ),
@@ -2339,6 +2389,34 @@ class _InventoryPageState extends State<InventoryPage>
                         ],
                       ),
                     ],
+                  ),
+                  Padding(
+                    padding: EdgeInsets.only(left: context.s(6)),
+                    child: _isSearching
+                        ? TextField(
+                            controller: _searchController,
+                            autofocus: true,
+                            decoration: InputDecoration(
+                              hintText: context.tr('Filtrar produtos...'),
+                              prefixIcon: Icon(Icons.search),
+                            ),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              MarqueeText(
+                                widget.session.name,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              SizedBox(height: context.s(3)),
+                              Text(
+                                'A contar...',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ],
+                          ),
                   ),
                   SizedBox(height: context.s(12)),
                   _buildFeedbackPanel(),
@@ -2582,6 +2660,7 @@ class ExportFlowPage extends StatefulWidget {
     required this.initialTemplate,
     required this.buildPreview,
     required this.onSave,
+    this.onShare,
     required this.onTemplateSaved,
     required this.onPreferredFormatChanged,
     this.sifarmaProfile = FileProfile.sifarma,
@@ -2611,12 +2690,20 @@ class ExportFlowPage extends StatefulWidget {
     String template,
   )
   buildPreview;
-  final Future<void> Function(
+  final Future<ExportOutcome> Function(
     ExportFormat format,
     ExportMode mode,
     String template,
   )
   onSave;
+
+  /// Enviar pela folha de partilha (só aparece onde o browser a tem).
+  final Future<ExportOutcome> Function(
+    ExportFormat format,
+    ExportMode mode,
+    String template,
+  )?
+  onShare;
   final Future<void> Function(String template) onTemplateSaved;
   final Future<void> Function(ExportFormat format) onPreferredFormatChanged;
 
@@ -2684,14 +2771,21 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
     });
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool share = false}) async {
     await widget.onTemplateSaved(_templateController.text);
     await widget.onPreferredFormatChanged(_format);
-    await widget.onSave(_format, _mode, _templateController.text);
-    if (mounted) {
+    final action = share ? widget.onShare : widget.onSave;
+    final outcome = await action!(_format, _mode, _templateController.text);
+    if (!mounted) return;
+    final message = switch (outcome) {
+      ExportOutcome.downloaded => 'Ficheiro transferido',
+      ExportOutcome.shared => 'Ficheiro enviado',
+      ExportOutcome.cancelled => null,
+    };
+    if (message != null) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Ficheiro guardado')));
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -3106,16 +3200,29 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
               child: Row(
                 children: [
                   Pressable(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 52),
+                    child: IconButton.outlined(
+                      tooltip: 'Copiar texto',
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(52, 52),
                       ),
                       onPressed: _copy,
                       icon: const Icon(Icons.content_copy_outlined),
-                      label: const Text('Copiar', maxLines: 1),
                     ),
                   ),
                   SizedBox(width: context.s(10)),
+                  if (widget.onShare != null && canShareFiles()) ...[
+                    Pressable(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 52),
+                        ),
+                        onPressed: () => _save(share: true),
+                        icon: const Icon(Icons.send_outlined),
+                        label: const Text('Enviar', maxLines: 1),
+                      ),
+                    ),
+                    SizedBox(width: context.s(10)),
+                  ],
                   Expanded(
                     child: TourTargetAnchor(
                       targetId: AppTourTargetId.exportSaveButton,
@@ -3125,8 +3232,8 @@ class _ExportFlowPageState extends State<ExportFlowPage> {
                             minimumSize: const Size(0, 52),
                           ),
                           onPressed: _save,
-                          icon: const Icon(Icons.save_alt_outlined),
-                          label: const Text('Guardar', maxLines: 1),
+                          icon: const Icon(Icons.download_rounded),
+                          label: const Text('Transferir', maxLines: 1),
                         ),
                       ),
                     ),
@@ -3864,6 +3971,9 @@ class _SessionSettingsSheetState extends State<_SessionSettingsSheet> {
 /// "Já tem 3. Juntar mais?" — ou foi engano (lida a mesma caixa).
 /// Devolve quantas embalagens juntar (0 ou null = não mexer).
 enum _SkippedChoice { cancel, saveAnyway, writeCnp }
+
+/// O que aconteceu ao ficheiro exportado.
+enum ExportOutcome { downloaded, shared, cancelled }
 
 class _BarcodeQuantitySheet extends StatefulWidget {
   const _BarcodeQuantitySheet({

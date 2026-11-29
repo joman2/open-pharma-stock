@@ -9,6 +9,7 @@
 (function (global) {
   'use strict';
   const states = new WeakMap();
+  let lastVideo = null;
   const zxingFormats = {dataMatrix: 'DataMatrix', ean13: 'EAN13', ean8: 'EAN8', upcA: 'UPCA', upcE: 'UPCE', code128: 'Code128', code39: 'Code39', itf: 'ITF', codabar: 'Codabar'};
   const nativeFormats = {dataMatrix: 'data_matrix', ean13: 'ean_13', ean8: 'ean_8', upcA: 'upc_a', upcE: 'upc_e', code128: 'code_128', code39: 'code_39', itf: 'itf', codabar: 'codabar'};
   const nativeToZxing = {data_matrix: 'DataMatrix', ean_13: 'EAN13', ean_8: 'EAN8', upc_a: 'UPCA', upc_e: 'UPCE', code_128: 'Code128', code_39: 'Code39', itf: 'ITF', codabar: 'Codabar'};
@@ -124,6 +125,7 @@
       frames: [], decodeMs: 0, zxingWins: 0, checks: 0, nativeSeenAt: 0, dmSeenAt: 0, configured: false,
     };
     states.set(video, s);
+    lastVideo = video;
     const current = () => s.active && states.get(video) === s;
     const cancelled = stream => { stream?.getTracks().forEach(t => t.stop()); throw new Error('Camera start cancelled.'); };
     try {
@@ -339,6 +341,47 @@
   for (const type of ['pointerdown', 'touchend', 'keydown']) {
     global.document?.addEventListener(type, unlockAudio, {capture: true, passive: true});
   }
+  // Modo de verificação: JPEG pequeno do que se vê no ecrã (a parte visível
+  // do vídeo), para saber depois que caixa deu cada leitura. Síncrono e
+  // barato: um drawImage reduzido a ~360 px de largura (~15 kB).
+  let snapCanvas = null;
+  global.opsScannerSnapshot = () => {
+    const video = lastVideo;
+    if (!video || !states.get(video)?.active || !video.videoWidth) return '';
+    try {
+      const w = video.videoWidth, h = video.videoHeight;
+      const region = visibleRegion(w, h, video.clientWidth || w, video.clientHeight || h);
+      const scale = Math.min(1, 360 / region.w);
+      snapCanvas ??= global.document.createElement('canvas');
+      snapCanvas.width = Math.round(region.w * scale);
+      snapCanvas.height = Math.round(region.h * scale);
+      snapCanvas.getContext('2d').drawImage(video, region.x, region.y, region.w, region.h, 0, 0, snapCanvas.width, snapCanvas.height);
+      return snapCanvas.toDataURL('image/jpeg', 0.6);
+    } catch (_) {
+      return '';
+    }
+  };
+
+  // Enviar o ficheiro exportado (email, WhatsApp, Drive...) pela folha de
+  // partilha do telemóvel. Só onde o browser partilha ficheiros.
+  global.opsCanShareFiles = () => {
+    try {
+      return !!global.navigator?.canShare?.({files: [new File(['x'], 'x.txt', {type: 'text/plain'})]});
+    } catch (_) {
+      return false;
+    }
+  };
+  global.opsShareFile = async (name, content, mime) => {
+    try {
+      const file = new File([content], name, {type: mime});
+      if (!global.navigator?.canShare?.({files: [file]})) return 'unsupported';
+      await global.navigator.share({files: [file], title: name});
+      return 'ok';
+    } catch (error) {
+      return error?.name === 'AbortError' ? 'cancelled' : 'failed';
+    }
+  };
+
   global.opsBeep = kind => {
     unlockAudio();
     if (!audioCtx || audioCtx.state !== 'running') return false;

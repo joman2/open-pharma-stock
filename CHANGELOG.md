@@ -2,6 +2,14 @@
 
 ## Unreleased - Web/PWA
 
+- Check mode (Definições › Leitor › "Guardar foto de cada leitura"): each
+  counted read keeps a small photo of what the camera saw (~15 kB) and the
+  other codes in view, shown on the product page, to tell which box it was.
+- Product page simplified: name, number of boxes, CNP/EAN and only the known
+  details; links, missing fields and the data source fold into "Mais
+  informação"; readings are compact rows that open the photo and full code.
+- "Exportar" is a labelled button; the export page has "Transferir" and, on
+  phones that support it, "Enviar" (email, WhatsApp, Drive...).
 - Manufacturer barcodes (EAN) are not the CNP: the first time one is read
   without a known CNP the app says so and asks for the 7-digit CNP once
   (typed or read from a photo of the box); it is kept on the phone and used

@@ -1002,6 +1002,374 @@ class ScanEventsCompanion extends UpdateCompanion<ScanEventRow> {
   }
 }
 
+class $ScanSnapshotsTable extends ScanSnapshots
+    with TableInfo<$ScanSnapshotsTable, ScanSnapshotRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ScanSnapshotsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _eventIdMeta = const VerificationMeta(
+    'eventId',
+  );
+  @override
+  late final GeneratedColumn<String> eventId = GeneratedColumn<String>(
+    'event_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sessionIdMeta = const VerificationMeta(
+    'sessionId',
+  );
+  @override
+  late final GeneratedColumn<String> sessionId = GeneratedColumn<String>(
+    'session_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _jpegMeta = const VerificationMeta('jpeg');
+  @override
+  late final GeneratedColumn<Uint8List> jpeg = GeneratedColumn<Uint8List>(
+    'jpeg',
+    aliasedName,
+    true,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _seenWithMeta = const VerificationMeta(
+    'seenWith',
+  );
+  @override
+  late final GeneratedColumn<String> seenWith = GeneratedColumn<String>(
+    'seen_with',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    eventId,
+    sessionId,
+    jpeg,
+    seenWith,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'scan_snapshots';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ScanSnapshotRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('event_id')) {
+      context.handle(
+        _eventIdMeta,
+        eventId.isAcceptableOrUnknown(data['event_id']!, _eventIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_eventIdMeta);
+    }
+    if (data.containsKey('session_id')) {
+      context.handle(
+        _sessionIdMeta,
+        sessionId.isAcceptableOrUnknown(data['session_id']!, _sessionIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sessionIdMeta);
+    }
+    if (data.containsKey('jpeg')) {
+      context.handle(
+        _jpegMeta,
+        jpeg.isAcceptableOrUnknown(data['jpeg']!, _jpegMeta),
+      );
+    }
+    if (data.containsKey('seen_with')) {
+      context.handle(
+        _seenWithMeta,
+        seenWith.isAcceptableOrUnknown(data['seen_with']!, _seenWithMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {eventId};
+  @override
+  ScanSnapshotRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ScanSnapshotRow(
+      eventId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}event_id'],
+      )!,
+      sessionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}session_id'],
+      )!,
+      jpeg: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}jpeg'],
+      ),
+      seenWith: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}seen_with'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ScanSnapshotsTable createAlias(String alias) {
+    return $ScanSnapshotsTable(attachedDatabase, alias);
+  }
+}
+
+class ScanSnapshotRow extends DataClass implements Insertable<ScanSnapshotRow> {
+  final String eventId;
+  final String sessionId;
+  final Uint8List? jpeg;
+  final String seenWith;
+  final DateTime createdAt;
+  const ScanSnapshotRow({
+    required this.eventId,
+    required this.sessionId,
+    this.jpeg,
+    required this.seenWith,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['event_id'] = Variable<String>(eventId);
+    map['session_id'] = Variable<String>(sessionId);
+    if (!nullToAbsent || jpeg != null) {
+      map['jpeg'] = Variable<Uint8List>(jpeg);
+    }
+    map['seen_with'] = Variable<String>(seenWith);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  ScanSnapshotsCompanion toCompanion(bool nullToAbsent) {
+    return ScanSnapshotsCompanion(
+      eventId: Value(eventId),
+      sessionId: Value(sessionId),
+      jpeg: jpeg == null && nullToAbsent ? const Value.absent() : Value(jpeg),
+      seenWith: Value(seenWith),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ScanSnapshotRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ScanSnapshotRow(
+      eventId: serializer.fromJson<String>(json['eventId']),
+      sessionId: serializer.fromJson<String>(json['sessionId']),
+      jpeg: serializer.fromJson<Uint8List?>(json['jpeg']),
+      seenWith: serializer.fromJson<String>(json['seenWith']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'eventId': serializer.toJson<String>(eventId),
+      'sessionId': serializer.toJson<String>(sessionId),
+      'jpeg': serializer.toJson<Uint8List?>(jpeg),
+      'seenWith': serializer.toJson<String>(seenWith),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  ScanSnapshotRow copyWith({
+    String? eventId,
+    String? sessionId,
+    Value<Uint8List?> jpeg = const Value.absent(),
+    String? seenWith,
+    DateTime? createdAt,
+  }) => ScanSnapshotRow(
+    eventId: eventId ?? this.eventId,
+    sessionId: sessionId ?? this.sessionId,
+    jpeg: jpeg.present ? jpeg.value : this.jpeg,
+    seenWith: seenWith ?? this.seenWith,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ScanSnapshotRow copyWithCompanion(ScanSnapshotsCompanion data) {
+    return ScanSnapshotRow(
+      eventId: data.eventId.present ? data.eventId.value : this.eventId,
+      sessionId: data.sessionId.present ? data.sessionId.value : this.sessionId,
+      jpeg: data.jpeg.present ? data.jpeg.value : this.jpeg,
+      seenWith: data.seenWith.present ? data.seenWith.value : this.seenWith,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ScanSnapshotRow(')
+          ..write('eventId: $eventId, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('jpeg: $jpeg, ')
+          ..write('seenWith: $seenWith, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    eventId,
+    sessionId,
+    $driftBlobEquality.hash(jpeg),
+    seenWith,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ScanSnapshotRow &&
+          other.eventId == this.eventId &&
+          other.sessionId == this.sessionId &&
+          $driftBlobEquality.equals(other.jpeg, this.jpeg) &&
+          other.seenWith == this.seenWith &&
+          other.createdAt == this.createdAt);
+}
+
+class ScanSnapshotsCompanion extends UpdateCompanion<ScanSnapshotRow> {
+  final Value<String> eventId;
+  final Value<String> sessionId;
+  final Value<Uint8List?> jpeg;
+  final Value<String> seenWith;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const ScanSnapshotsCompanion({
+    this.eventId = const Value.absent(),
+    this.sessionId = const Value.absent(),
+    this.jpeg = const Value.absent(),
+    this.seenWith = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ScanSnapshotsCompanion.insert({
+    required String eventId,
+    required String sessionId,
+    this.jpeg = const Value.absent(),
+    this.seenWith = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : eventId = Value(eventId),
+       sessionId = Value(sessionId),
+       createdAt = Value(createdAt);
+  static Insertable<ScanSnapshotRow> custom({
+    Expression<String>? eventId,
+    Expression<String>? sessionId,
+    Expression<Uint8List>? jpeg,
+    Expression<String>? seenWith,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (eventId != null) 'event_id': eventId,
+      if (sessionId != null) 'session_id': sessionId,
+      if (jpeg != null) 'jpeg': jpeg,
+      if (seenWith != null) 'seen_with': seenWith,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ScanSnapshotsCompanion copyWith({
+    Value<String>? eventId,
+    Value<String>? sessionId,
+    Value<Uint8List?>? jpeg,
+    Value<String>? seenWith,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ScanSnapshotsCompanion(
+      eventId: eventId ?? this.eventId,
+      sessionId: sessionId ?? this.sessionId,
+      jpeg: jpeg ?? this.jpeg,
+      seenWith: seenWith ?? this.seenWith,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (eventId.present) {
+      map['event_id'] = Variable<String>(eventId.value);
+    }
+    if (sessionId.present) {
+      map['session_id'] = Variable<String>(sessionId.value);
+    }
+    if (jpeg.present) {
+      map['jpeg'] = Variable<Uint8List>(jpeg.value);
+    }
+    if (seenWith.present) {
+      map['seen_with'] = Variable<String>(seenWith.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ScanSnapshotsCompanion(')
+          ..write('eventId: $eventId, ')
+          ..write('sessionId: $sessionId, ')
+          ..write('jpeg: $jpeg, ')
+          ..write('seenWith: $seenWith, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $MedicationCatalogEntriesTable extends MedicationCatalogEntries
     with TableInfo<$MedicationCatalogEntriesTable, MedicationCatalogEntryRow> {
   @override
@@ -3360,6 +3728,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $InventorySessionsTable inventorySessions =
       $InventorySessionsTable(this);
   late final $ScanEventsTable scanEvents = $ScanEventsTable(this);
+  late final $ScanSnapshotsTable scanSnapshots = $ScanSnapshotsTable(this);
   late final $MedicationCatalogEntriesTable medicationCatalogEntries =
       $MedicationCatalogEntriesTable(this);
   late final $MedicationLookupCodesTable medicationLookupCodes =
@@ -3375,6 +3744,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     inventorySessions,
     scanEvents,
+    scanSnapshots,
     medicationCatalogEntries,
     medicationLookupCodes,
     medicationEnrichmentStatuses,
@@ -4120,6 +4490,206 @@ typedef $$ScanEventsTableProcessedTableManager =
       (ScanEventRow, $$ScanEventsTableReferences),
       ScanEventRow,
       PrefetchHooks Function({bool sessionId})
+    >;
+typedef $$ScanSnapshotsTableCreateCompanionBuilder =
+    ScanSnapshotsCompanion Function({
+      required String eventId,
+      required String sessionId,
+      Value<Uint8List?> jpeg,
+      Value<String> seenWith,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$ScanSnapshotsTableUpdateCompanionBuilder =
+    ScanSnapshotsCompanion Function({
+      Value<String> eventId,
+      Value<String> sessionId,
+      Value<Uint8List?> jpeg,
+      Value<String> seenWith,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+class $$ScanSnapshotsTableFilterComposer
+    extends Composer<_$AppDatabase, $ScanSnapshotsTable> {
+  $$ScanSnapshotsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get eventId => $composableBuilder(
+    column: $table.eventId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get jpeg => $composableBuilder(
+    column: $table.jpeg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get seenWith => $composableBuilder(
+    column: $table.seenWith,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ScanSnapshotsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ScanSnapshotsTable> {
+  $$ScanSnapshotsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get eventId => $composableBuilder(
+    column: $table.eventId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sessionId => $composableBuilder(
+    column: $table.sessionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get jpeg => $composableBuilder(
+    column: $table.jpeg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get seenWith => $composableBuilder(
+    column: $table.seenWith,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ScanSnapshotsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ScanSnapshotsTable> {
+  $$ScanSnapshotsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get eventId =>
+      $composableBuilder(column: $table.eventId, builder: (column) => column);
+
+  GeneratedColumn<String> get sessionId =>
+      $composableBuilder(column: $table.sessionId, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get jpeg =>
+      $composableBuilder(column: $table.jpeg, builder: (column) => column);
+
+  GeneratedColumn<String> get seenWith =>
+      $composableBuilder(column: $table.seenWith, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$ScanSnapshotsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ScanSnapshotsTable,
+          ScanSnapshotRow,
+          $$ScanSnapshotsTableFilterComposer,
+          $$ScanSnapshotsTableOrderingComposer,
+          $$ScanSnapshotsTableAnnotationComposer,
+          $$ScanSnapshotsTableCreateCompanionBuilder,
+          $$ScanSnapshotsTableUpdateCompanionBuilder,
+          (
+            ScanSnapshotRow,
+            BaseReferences<_$AppDatabase, $ScanSnapshotsTable, ScanSnapshotRow>,
+          ),
+          ScanSnapshotRow,
+          PrefetchHooks Function()
+        > {
+  $$ScanSnapshotsTableTableManager(_$AppDatabase db, $ScanSnapshotsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ScanSnapshotsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ScanSnapshotsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ScanSnapshotsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> eventId = const Value.absent(),
+                Value<String> sessionId = const Value.absent(),
+                Value<Uint8List?> jpeg = const Value.absent(),
+                Value<String> seenWith = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ScanSnapshotsCompanion(
+                eventId: eventId,
+                sessionId: sessionId,
+                jpeg: jpeg,
+                seenWith: seenWith,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String eventId,
+                required String sessionId,
+                Value<Uint8List?> jpeg = const Value.absent(),
+                Value<String> seenWith = const Value.absent(),
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ScanSnapshotsCompanion.insert(
+                eventId: eventId,
+                sessionId: sessionId,
+                jpeg: jpeg,
+                seenWith: seenWith,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ScanSnapshotsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ScanSnapshotsTable,
+      ScanSnapshotRow,
+      $$ScanSnapshotsTableFilterComposer,
+      $$ScanSnapshotsTableOrderingComposer,
+      $$ScanSnapshotsTableAnnotationComposer,
+      $$ScanSnapshotsTableCreateCompanionBuilder,
+      $$ScanSnapshotsTableUpdateCompanionBuilder,
+      (
+        ScanSnapshotRow,
+        BaseReferences<_$AppDatabase, $ScanSnapshotsTable, ScanSnapshotRow>,
+      ),
+      ScanSnapshotRow,
+      PrefetchHooks Function()
     >;
 typedef $$MedicationCatalogEntriesTableCreateCompanionBuilder =
     MedicationCatalogEntriesCompanion Function({
@@ -5579,6 +6149,8 @@ class $AppDatabaseManager {
       $$InventorySessionsTableTableManager(_db, _db.inventorySessions);
   $$ScanEventsTableTableManager get scanEvents =>
       $$ScanEventsTableTableManager(_db, _db.scanEvents);
+  $$ScanSnapshotsTableTableManager get scanSnapshots =>
+      $$ScanSnapshotsTableTableManager(_db, _db.scanSnapshots);
   $$MedicationCatalogEntriesTableTableManager get medicationCatalogEntries =>
       $$MedicationCatalogEntriesTableTableManager(
         _db,

@@ -120,6 +120,9 @@ class DriftInventoryRepository implements InventoryRepository {
   Future<void> deleteSession(String sessionId) async {
     await db.transaction(() async {
       await (db.delete(
+        db.scanSnapshots,
+      )..where((t) => t.sessionId.equals(sessionId))).go();
+      await (db.delete(
         db.scanEvents,
       )..where((t) => t.sessionId.equals(sessionId))).go();
       await (db.delete(
@@ -226,6 +229,40 @@ class DriftInventoryRepository implements InventoryRepository {
         relinked: relinked,
       );
     });
+  }
+
+  @override
+  Future<void> saveSnapshot({
+    required String eventId,
+    required String sessionId,
+    List<int>? jpeg,
+    String seenWith = '',
+  }) async {
+    await db
+        .into(db.scanSnapshots)
+        .insertOnConflictUpdate(
+          ScanSnapshotsCompanion.insert(
+            eventId: eventId,
+            sessionId: sessionId,
+            jpeg: Value(jpeg == null ? null : Uint8List.fromList(jpeg)),
+            seenWith: Value(seenWith),
+            createdAt: DateTime.now(),
+          ),
+        );
+  }
+
+  @override
+  Future<ScanSnapshot?> getSnapshot(String eventId) async {
+    final row = await (db.select(
+      db.scanSnapshots,
+    )..where((t) => t.eventId.equals(eventId))).getSingleOrNull();
+    if (row == null) return null;
+    return ScanSnapshot(
+      eventId: row.eventId,
+      jpeg: row.jpeg,
+      seenWith: row.seenWith,
+      createdAt: row.createdAt,
+    );
   }
 
   @override

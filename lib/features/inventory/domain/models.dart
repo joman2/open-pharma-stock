@@ -58,6 +58,23 @@ class ScanEvent {
   final bool isDeleted;
 }
 
+/// Foto e códigos vistos no momento de uma leitura (modo de verificação).
+class ScanSnapshot {
+  const ScanSnapshot({
+    required this.eventId,
+    required this.jpeg,
+    required this.seenWith,
+    required this.createdAt,
+  });
+
+  final String eventId;
+  final List<int>? jpeg;
+
+  /// Outros códigos que a câmara tinha à vista, separados por ' · '.
+  final String seenWith;
+  final DateTime createdAt;
+}
+
 class RegisterScanResult {
   const RegisterScanResult({
     required this.event,

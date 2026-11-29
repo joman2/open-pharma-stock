@@ -19,7 +19,7 @@ void main() {
     final fixture = await _fixture();
     await _pump(tester, fixture);
 
-    await tester.tap(find.text('Preencher dados'));
+    await tester.tap(find.text('Preencher'));
     await tester.pumpAndSettle();
     expect(find.text('Confirmar texto da caixa'), findsOneWidget);
     expect(
@@ -39,7 +39,7 @@ void main() {
     final fixture = await _fixture();
     await _pump(tester, fixture);
 
-    await tester.tap(find.text('Preencher dados'));
+    await tester.tap(find.text('Preencher'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, 'Nome manual');
     await tester.tap(find.text('Guardar'));
@@ -58,7 +58,7 @@ void main() {
     );
     await _pump(tester, fixture, ocr: ocr);
 
-    await tester.tap(find.text('Preencher dados'));
+    await tester.tap(find.text('Preencher'));
     await tester.pumpAndSettle();
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), 'Nome manual');

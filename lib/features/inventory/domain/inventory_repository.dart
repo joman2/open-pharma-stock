@@ -27,6 +27,13 @@ abstract class InventoryRepository {
     required String raw,
     String? formatHint,
   });
+  Future<void> saveSnapshot({
+    required String eventId,
+    required String sessionId,
+    List<int>? jpeg,
+    String seenWith = '',
+  });
+  Future<ScanSnapshot?> getSnapshot(String eventId);
   Future<List<InventoryItem>> listItems(String sessionId);
   Future<List<ScanEvent>> listEventsForSession(String sessionId);
   Future<List<ScanEvent>> listRecentEvents(String sessionId, {int limit = 50});

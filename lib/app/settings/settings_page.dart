@@ -621,6 +621,12 @@ class _SettingsPageState extends State<SettingsPage> {
                         value: settings.vibrateOnRead,
                         onChanged: controller.setVibrateOnRead,
                       ),
+                      _ToggleRow(
+                        icon: Icons.photo_library_outlined,
+                        title: 'Guardar foto de cada leitura',
+                        value: settings.saveReadPhotos,
+                        onChanged: controller.setSaveReadPhotos,
+                      ),
                     ],
                   ),
                 ),

@@ -26,6 +26,7 @@ class AppSettingsState {
     this.duplicateCodeAction = DuplicateCodeAction.ignore,
     this.barcodeQuantityPrompt = BarcodeQuantityPrompt.always,
     this.vibrateOnRead = false,
+    this.saveReadPhotos = false,
     this.soundOnRead = true,
     this.exportPreference = ExportPreference.sifarma,
     this.previewBeforeSaving = true,
@@ -64,6 +65,10 @@ class AppSettingsState {
   final DuplicateCodeAction duplicateCodeAction;
   final BarcodeQuantityPrompt barcodeQuantityPrompt;
   final bool vibrateOnRead;
+
+  /// Modo de verificação: guarda uma foto pequena e os códigos à vista em
+  /// cada leitura, para saber depois que caixa foi.
+  final bool saveReadPhotos;
   final bool soundOnRead;
   final ExportPreference exportPreference;
   final bool previewBeforeSaving;
@@ -111,6 +116,7 @@ class AppSettingsState {
     DuplicateCodeAction? duplicateCodeAction,
     BarcodeQuantityPrompt? barcodeQuantityPrompt,
     bool? vibrateOnRead,
+    bool? saveReadPhotos,
     bool? soundOnRead,
     ExportPreference? exportPreference,
     bool? previewBeforeSaving,
@@ -144,6 +150,7 @@ class AppSettingsState {
       barcodeQuantityPrompt:
           barcodeQuantityPrompt ?? this.barcodeQuantityPrompt,
       vibrateOnRead: vibrateOnRead ?? this.vibrateOnRead,
+      saveReadPhotos: saveReadPhotos ?? this.saveReadPhotos,
       soundOnRead: soundOnRead ?? this.soundOnRead,
       exportPreference: exportPreference ?? this.exportPreference,
       previewBeforeSaving: previewBeforeSaving ?? this.previewBeforeSaving,
@@ -187,6 +194,7 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   static const _duplicateCodeActionKey = 'scanner.duplicate_action';
   static const _barcodeQuantityPromptKey = 'scanner.barcode_quantity_prompt';
   static const _vibrateOnReadKey = 'scanner.vibrate_on_read';
+  static const _saveReadPhotosKey = 'scanner.save_read_photos';
   static const _soundOnReadKey = 'scanner.sound_on_read';
   // v2: o Sifarma passou a ser o formato por defeito.
   static const _exportPreferenceKey = 'export.preference_v2';
@@ -232,6 +240,7 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
         orElse: () => BarcodeQuantityPrompt.always,
       ),
       vibrateOnRead: preferences.getBool(_vibrateOnReadKey) ?? false,
+      saveReadPhotos: preferences.getBool(_saveReadPhotosKey) ?? false,
       soundOnRead: preferences.getBool(_soundOnReadKey) ?? true,
       exportPreference: _exportPreferenceFromString(
         preferences.getString(_exportPreferenceKey),
@@ -319,6 +328,11 @@ class AppSettingsController extends ValueNotifier<AppSettingsState> {
   Future<void> setVibrateOnRead(bool enabled) async {
     value = value.copyWith(vibrateOnRead: enabled);
     await _preferences.setBool(_vibrateOnReadKey, enabled);
+  }
+
+  Future<void> setSaveReadPhotos(bool enabled) async {
+    value = value.copyWith(saveReadPhotos: enabled);
+    await _preferences.setBool(_saveReadPhotosKey, enabled);
   }
 
   Future<void> setSoundOnRead(bool enabled) async {

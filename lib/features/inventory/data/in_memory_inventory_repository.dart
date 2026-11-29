@@ -6,6 +6,7 @@ import '../domain/models.dart';
 class InMemoryInventoryRepository implements InventoryRepository {
   final List<InventorySession> _sessions = [];
   final List<ScanEvent> _events = [];
+  final Map<String, (String, ScanSnapshot)> _snapshots = {};
   int _nextId = 1;
 
   String _newId() => (_nextId++).toString();
@@ -84,7 +85,30 @@ class InMemoryInventoryRepository implements InventoryRepository {
   Future<void> deleteSession(String sessionId) async {
     _sessions.removeWhere((session) => session.id == sessionId);
     _events.removeWhere((event) => event.sessionId == sessionId);
+    _snapshots.removeWhere((_, value) => value.$1 == sessionId);
   }
+
+  @override
+  Future<void> saveSnapshot({
+    required String eventId,
+    required String sessionId,
+    List<int>? jpeg,
+    String seenWith = '',
+  }) async {
+    _snapshots[eventId] = (
+      sessionId,
+      ScanSnapshot(
+        eventId: eventId,
+        jpeg: jpeg,
+        seenWith: seenWith,
+        createdAt: DateTime.now(),
+      ),
+    );
+  }
+
+  @override
+  Future<ScanSnapshot?> getSnapshot(String eventId) async =>
+      _snapshots[eventId]?.$2;
 
   @override
   Future<RegisterScanResult> registerScan({

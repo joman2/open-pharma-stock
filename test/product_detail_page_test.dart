@@ -37,20 +37,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('Links oficiais'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
+    expect(find.text('Produto sem nome'), findsOneWidget);
+    expect(find.text('Mais informação'), findsOneWidget);
+    await tester.tap(find.text('Mais informação'));
     await tester.pumpAndSettle();
-
-    expect(
-      find.text('Metadados do medicamento', skipOffstage: false),
-      findsOneWidget,
-    );
-    expect(find.text('Links oficiais', skipOffstage: false), findsOneWidget);
+    expect(find.text('Sem informação', skipOffstage: false), findsOneWidget);
     expect(find.text('Sem catálogo', skipOffstage: false), findsWidgets);
-    expect(find.text('Indisponível', skipOffstage: false), findsWidgets);
+    expect(find.text('Sem ligação', skipOffstage: false), findsOneWidget);
   });
 
   testWidgets('renders CSV metadata when a CSV match exists', (tester) async {
@@ -111,6 +104,8 @@ void main() {
 
     expect(find.text('Medicamento CSV'), findsWidgets);
     expect(find.text('Substância CSV'), findsOneWidget);
+    await tester.tap(find.text('Mais informação'));
+    await tester.pumpAndSettle();
     expect(find.text('CSV'), findsOneWidget);
   });
 
@@ -277,17 +272,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Fotografar caixa'));
+    await tester.tap(find.text('Fotografar'));
     await tester.pump();
 
     expect(ocr.pickCalls, 1);
     expect(find.text('A reconhecer texto…'), findsOneWidget);
-    expect(find.text('Fotografar caixa'), findsNothing);
+    expect(find.text('Fotografar'), findsNothing);
 
     await tester.tap(find.text('Cancelar'));
     await tester.pumpAndSettle();
     expect(ocr.cancelCalls, 1);
-    expect(find.text('Fotografar caixa'), findsOneWidget);
+    expect(find.text('Fotografar'), findsOneWidget);
   });
 
   testWidgets('empty name keeps photo review open with a field error', (
@@ -317,7 +312,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Fotografar caixa'));
+    await tester.tap(find.text('Fotografar'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Guardar'));
     await tester.pump();
@@ -355,7 +350,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Fotografar caixa'));
+    await tester.tap(find.text('Fotografar'));
     await tester.pump();
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     await tester.pump();

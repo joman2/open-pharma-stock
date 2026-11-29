@@ -9,6 +9,10 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/tour/app_tour_state.dart';
 import '../../../app/tour/app_tour_targets.dart';
 import '../../../app/tour/tour_help_button.dart';
+import '../../../app/ui/motion.dart';
+import '../../../core/gs1/scan_normalizer.dart';
+import '../../../export/cnp_links.dart';
+import '../../../export/inventory_exporter.dart';
 import '../../../l10n/localized_text.dart';
 import '../../medication_catalog/application/lookup_hints.dart';
 import '../../medication_catalog/domain/medication_enrichment_service.dart';
@@ -17,6 +21,7 @@ import '../../medication_catalog/photo/box_ocr_service.dart';
 import '../../medication_catalog/photo/box_photo_fields.dart';
 import '../domain/inventory_repository.dart';
 import '../domain/models.dart';
+import 'cnp_sheet.dart';
 
 class ProductDetailPage extends StatefulWidget {
   const ProductDetailPage({
@@ -26,6 +31,7 @@ class ProductDetailPage extends StatefulWidget {
     required this.session,
     required this.item,
     this.boxOcrService,
+    this.cnpLinks,
   });
 
   final InventoryRepository repository;
@@ -34,12 +40,16 @@ class ProductDetailPage extends StatefulWidget {
   final InventoryItem item;
   final BoxOcrService? boxOcrService;
 
+  /// Ligações EAN → CNP guardadas no telemóvel (para mostrar e escrever o CNP).
+  final CnpLinks? cnpLinks;
+
   @override
   State<ProductDetailPage> createState() => _ProductDetailPageState();
 }
 
 class _ProductDetailPageState extends State<ProductDetailPage> {
   final List<ScanEvent> _events = [];
+  final Map<String, ScanSnapshot> _snapshots = {};
   late final BoxOcrService _boxOcrService;
   MedicationResolution? _resolution;
   bool _photoIdentificationBusy = false;
@@ -70,6 +80,11 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
       widget.session.id,
       widget.item.productCode,
     );
+    final snapshots = <String, ScanSnapshot>{};
+    for (final event in events) {
+      final snapshot = await widget.repository.getSnapshot(event.id);
+      if (snapshot != null) snapshots[event.id] = snapshot;
+    }
     if (!mounted) {
       return;
     }
@@ -77,6 +92,9 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
       _events
         ..clear()
         ..addAll(events);
+      _snapshots
+        ..clear()
+        ..addAll(snapshots);
     });
   }
 
@@ -137,25 +155,6 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
         ).showSnackBar(const SnackBar(content: Text('Leitura apagada.')));
       }
     }
-  }
-
-  Future<void> _showRawDialog(String raw) async {
-    return showDialog<void>(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: Theme.of(context).cardColor,
-          title: const Text('RAW'),
-          content: SelectableText(raw),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Fechar'),
-            ),
-          ],
-        );
-      },
-    );
   }
 
   Future<void> _openUrl(String? url) async {
@@ -335,8 +334,48 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
     return base64Decode(dataUrl.substring(separator + 1));
   }
 
+  /// CNP deste produto: do DataMatrix (AI 714), guardado para o EAN, ou o
+  /// próprio código quando já é o NN.
+  String? get _cnp {
+    for (final event in _events) {
+      if (event.isDeleted) continue;
+      final cnp = cnpFromGs1(event.raw);
+      if (cnp != null) return cnp;
+    }
+    final linked = widget.cnpLinks?.cnpFor(widget.item.productCode);
+    if (linked != null) return linked;
+    return CnpLinks.isValidCnp(widget.item.productCode)
+        ? widget.item.productCode
+        : null;
+  }
+
+  Future<void> _writeCnp() async {
+    final links = widget.cnpLinks;
+    if (links == null) return;
+    final cnp = await askCnp(
+      context,
+      name:
+          _resolution?.medication?.entry.displayName ?? widget.item.productCode,
+      productCode: widget.item.productCode,
+    );
+    if (cnp == null) return;
+    await links.link(widget.item.productCode, cnp);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _showReadDetails(ScanEvent event) {
+    final snapshot = _snapshots[event.id];
+    return showAppBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).cardColor,
+      isScrollControlled: true,
+      builder: (context) => _ReadDetailsSheet(event: event, snapshot: snapshot),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final metadata = _resolution?.medication?.entry;
     final firstActiveEvent = _events
         .where((event) => !event.isDeleted)
@@ -344,244 +383,264 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
     final photoAvailable =
         (kIsWeb && const bool.fromEnvironment('ENABLE_BOX_OCR')) ||
         widget.boxOcrService != null;
+    final hasName = metadata?.displayName.trim().isNotEmpty ?? false;
+    final name = hasName ? metadata!.displayName : 'Produto sem nome';
+    final cnp = _cnp;
+    final ean = InventoryExporter.gtinForDisplay(widget.item.productCode);
+    final activeReads = _events.where((event) => !event.isDeleted).length;
+
+    final fields = <(String, String?)>[
+      ('Substância ativa', metadata?.activeSubstance),
+      ('Dosagem', metadata?.strength),
+      ('Forma', metadata?.pharmaceuticalForm),
+      ('Apresentação', metadata?.presentation),
+      ('Titular', metadata?.holder),
+    ];
+    final known = [
+      for (final (label, value) in fields)
+        if (value != null && value.trim().isNotEmpty) (label, value),
+    ];
+    final missing = [
+      for (final (label, value) in fields)
+        if (value == null || value.trim().isEmpty) label,
+    ];
+    final links = <(String, String?)>[
+      ('Folheto informativo', metadata?.leafletUrl),
+      ('RCM', metadata?.rcmUrl),
+      ('Página da fonte', metadata?.sourceUrl),
+    ].where((link) => link.$2 != null && link.$2!.isNotEmpty).toList();
+
+    final identifyActions = _photoIdentificationBusy
+        ? Card(
+            child: Padding(
+              padding: EdgeInsets.all(context.s(16)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const LinearProgressIndicator(),
+                  SizedBox(height: context.s(10)),
+                  Text(_photoIdentificationProgress),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: _cancelPhotoIdentification,
+                      child: const Text('Cancelar'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : TourTargetAnchor(
+            targetId: AppTourTargetId.productDetailIdentifyActions,
+            child: Row(
+              children: [
+                if (photoAvailable)
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: _identifyFromPhoto,
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      label: const Text('Fotografar', maxLines: 1),
+                    ),
+                  ),
+                if (photoAvailable) SizedBox(width: context.s(10)),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _openManualEntry,
+                    icon: const Icon(Icons.edit_outlined),
+                    label: Text(
+                      hasName ? 'Corrigir' : 'Preencher',
+                      maxLines: 1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+
     return Scaffold(
       body: SafeArea(
         child: ListView(
           cacheExtent: 2400,
           padding: EdgeInsets.fromLTRB(
-            context.s(18),
-            context.s(14),
-            context.s(18),
+            context.s(12),
+            context.s(8),
+            context.s(16),
             context.s(28),
           ),
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 IconButton(
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.arrow_back),
                 ),
-                SizedBox(width: context.s(8)),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        metadata?.displayName ?? widget.item.productCode,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      SizedBox(height: context.s(3)),
-                      Text(
-                        context.trFormat(r'$codeType • $quantity unidades', {
-                          'codeType': widget.item.codeType,
-                          'quantity': widget.item.qty,
-                        }),
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
-                    ],
-                  ),
-                ),
+                const Spacer(),
                 const TourHelpButton(topic: AppTourTopic.productDetail),
               ],
             ),
-            SizedBox(height: context.s(20)),
-            if (photoAvailable && _photoIdentificationBusy)
-              Card(
-                child: Padding(
-                  padding: EdgeInsets.all(context.s(16)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const LinearProgressIndicator(),
-                      SizedBox(height: context.s(10)),
-                      Text(_photoIdentificationProgress),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: _cancelPhotoIdentification,
-                          child: const Text('Cancelar'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else if (!_photoIdentificationBusy)
-              TourTargetAnchor(
-                targetId: AppTourTargetId.productDetailIdentifyActions,
-                child: Row(
-                  children: [
-                    if (photoAvailable)
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _identifyFromPhoto,
-                          icon: const Icon(Icons.camera_alt_outlined),
-                          label: const Text('Fotografar caixa'),
-                        ),
-                      ),
-                    if (photoAvailable) SizedBox(width: context.s(10)),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _openManualEntry,
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('Preencher dados'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            if (photoAvailable) SizedBox(height: context.s(16)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.productDetailMetadataCard,
-              child: Card(
-                child: Padding(
-                  padding: EdgeInsets.all(context.s(16)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _MedicationImage(
-                        imageUrl: metadata?.imageUrl,
-                        displayName:
-                            metadata?.displayName ?? widget.item.productCode,
-                      ),
-                      SizedBox(height: context.s(16)),
-                      Text(
-                        'Metadados do medicamento',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      SizedBox(height: context.s(14)),
-                      _MetadataLine(
-                        label: 'Nome',
-                        value: metadata?.displayName ?? widget.item.productCode,
-                      ),
-                      _MetadataLine(
-                        label: 'Substância ativa',
-                        value: metadata?.activeSubstance ?? 'Sem catálogo',
-                      ),
-                      _MetadataLine(
-                        label: 'Dosagem',
-                        value: metadata?.strength ?? 'Sem catálogo',
-                      ),
-                      _MetadataLine(
-                        label: 'Forma farmacêutica',
-                        value: metadata?.pharmaceuticalForm ?? 'Sem catálogo',
-                      ),
-                      _MetadataLine(
-                        label: 'Apresentação',
-                        value: metadata?.presentation ?? 'Sem catálogo',
-                      ),
-                      _MetadataLine(
-                        label: 'Titular / laboratório',
-                        value: metadata?.holder ?? 'Sem catálogo',
-                      ),
-                      _MetadataLine(
-                        label: 'Fonte',
-                        value: _sourceLabel(_resolution),
-                      ),
-                      _MetadataLine(
-                        label: 'Código principal',
-                        value: widget.item.productCode,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            SizedBox(height: context.s(16)),
-            TourTargetAnchor(
-              targetId: AppTourTargetId.productDetailExternalLinksRow,
-              child: Card(
-                child: Padding(
-                  padding: EdgeInsets.all(context.s(16)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Links oficiais',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      SizedBox(height: context.s(14)),
-                      _LinkRow(
-                        label: 'Folheto informativo',
-                        value: metadata?.leafletUrl,
-                        onTap: () => _openUrl(metadata?.leafletUrl),
-                      ),
-                      _LinkRow(
-                        label: 'RCM',
-                        value: metadata?.rcmUrl,
-                        onTap: () => _openUrl(metadata?.rcmUrl),
-                      ),
-                      _LinkRow(
-                        label: 'Fonte',
-                        value: metadata?.sourceUrl,
-                        onTap: () => _openUrl(metadata?.sourceUrl),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            SizedBox(height: context.s(16)),
-            Card(
-              child: Padding(
-                padding: EdgeInsets.all(context.s(16)),
-                child: Row(
-                  children: [
-                    _Metric(label: 'Inventário', value: widget.session.name),
-                    SizedBox(width: context.s(12)),
-                    _Metric(label: 'Quantidade', value: '${widget.item.qty}'),
-                  ],
-                ),
-              ),
-            ),
-            SizedBox(height: context.s(24)),
-            Text('LEITURAS', style: Theme.of(context).textTheme.labelMedium),
-            SizedBox(height: context.s(12)),
-            if (_events.isEmpty)
-              TourTargetAnchor(
-                targetId: AppTourTargetId.productDetailTimelineList,
-                child: Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(context.s(20)),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: context.s(6)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.productDetailMetadataCard,
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.inventory_2_outlined,
-                          size: context.s(54),
-                          color: AppPalette.textMuted,
-                        ),
-                        SizedBox(height: context.s(12)),
                         Text(
-                          'Sem leituras para este produto',
-                          style: Theme.of(context).textTheme.titleMedium,
+                          name,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: hasName ? null : AppPalette.textSecondary,
+                          ),
                         ),
+                        SizedBox(height: context.s(6)),
+                        Text(
+                          widget.item.qty == 1
+                              ? '1 caixa em ${widget.session.name}'
+                              : '${widget.item.qty} caixas em ${widget.session.name}',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: AppPalette.textSecondary,
+                          ),
+                        ),
+                        SizedBox(height: context.s(14)),
+                        Wrap(
+                          spacing: context.s(8),
+                          runSpacing: context.s(8),
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (cnp != null)
+                              _CodeChip(label: 'CNP', value: cnp)
+                            else if (widget.cnpLinks != null)
+                              ActionChip(
+                                avatar: const Icon(Icons.warning_amber_rounded),
+                                label: const Text('Falta o CNP · Escrever'),
+                                onPressed: _writeCnp,
+                              ),
+                            if (ean != null)
+                              _CodeChip(label: 'EAN', value: ean),
+                          ],
+                        ),
+                        if (known.isNotEmpty) ...[
+                          SizedBox(height: context.s(16)),
+                          for (final (label, value) in known)
+                            _FieldLine(label: label, value: value),
+                        ],
+                        if (metadata?.imageUrl?.isNotEmpty ?? false) ...[
+                          SizedBox(height: context.s(8)),
+                          _MedicationImage(
+                            imageUrl: metadata!.imageUrl,
+                            displayName: name,
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                ),
-              )
-            else
-              TourTargetAnchor(
-                targetId: AppTourTargetId.productDetailTimelineList,
-                child: Column(
-                  children: _events.map((event) {
-                    return Padding(
-                      padding: EdgeInsets.only(bottom: context.s(12)),
-                      child: _EventCard(
-                        event: event,
-                        // Só a primeira leitura ativa leva o alvo do tutorial
-                        // (cada alvo só pode existir uma vez no ecrã).
-                        anchorDelete: identical(event, firstActiveEvent),
-                        onDelete: event.isDeleted
-                            ? null
-                            : () => _deleteEvent(event),
-                        onShowRaw: () => _showRawDialog(event.raw),
+                  if (!hasName) ...[
+                    SizedBox(height: context.s(16)),
+                    identifyActions,
+                  ],
+                  SizedBox(height: context.s(12)),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.productDetailExternalLinksRow,
+                    child: Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: ExpansionTile(
+                        key: const Key('product-more-info'),
+                        shape: const Border(),
+                        collapsedShape: const Border(),
+                        title: const Text('Mais informação'),
+                        subtitle: Text(
+                          links.isEmpty
+                              ? 'Origem dos dados, códigos'
+                              : 'Folheto, RCM, origem dos dados',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        childrenPadding: EdgeInsets.fromLTRB(
+                          context.s(16),
+                          0,
+                          context.s(16),
+                          context.s(16),
+                        ),
+                        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (label, url) in links)
+                            Padding(
+                              padding: EdgeInsets.only(bottom: context.s(8)),
+                              child: OutlinedButton.icon(
+                                onPressed: () => _openUrl(url),
+                                icon: const Icon(Icons.open_in_new, size: 18),
+                                label: Text(label, maxLines: 1),
+                              ),
+                            ),
+                          if (missing.isNotEmpty)
+                            _FieldLine(
+                              label: 'Sem informação',
+                              value: missing.join(', '),
+                            ),
+                          if (links.isEmpty)
+                            const _FieldLine(
+                              label: 'Folheto e RCM',
+                              value: 'Sem ligação',
+                            ),
+                          _FieldLine(
+                            label: 'Origem dos dados',
+                            value: _sourceLabel(_resolution),
+                          ),
+                          _FieldLine(
+                            label: 'Código guardado',
+                            value:
+                                '${widget.item.productCode} (${widget.item.codeType})',
+                          ),
+                          if (hasName) ...[
+                            SizedBox(height: context.s(8)),
+                            identifyActions,
+                          ],
+                        ],
                       ),
-                    );
-                  }).toList(),
-                ),
+                    ),
+                  ),
+                  SizedBox(height: context.s(20)),
+                  Text(
+                    'Leituras ($activeReads)',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  SizedBox(height: context.s(8)),
+                  TourTargetAnchor(
+                    targetId: AppTourTargetId.productDetailTimelineList,
+                    child: _events.isEmpty
+                        ? Padding(
+                            padding: EdgeInsets.all(context.s(20)),
+                            child: const Text(
+                              'Sem leituras para este produto',
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        : Card(
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              children: [
+                                for (final event in _events)
+                                  _EventTile(
+                                    event: event,
+                                    snapshot: _snapshots[event.id],
+                                    anchorDelete: identical(
+                                      event,
+                                      firstActiveEvent,
+                                    ),
+                                    onDelete: event.isDeleted
+                                        ? null
+                                        : () => _deleteEvent(event),
+                                    onOpen: () => _showReadDetails(event),
+                                  ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ],
               ),
+            ),
           ],
         ),
       ),
@@ -935,183 +994,233 @@ class _ImagePlaceholder extends StatelessWidget {
   }
 }
 
-class _Metric extends StatelessWidget {
-  const _Metric({required this.label, required this.value});
+String _two(int n) => n.toString().padLeft(2, '0');
+
+String _when(DateTime time) {
+  final t = time.toLocal();
+  return '${_two(t.day)}/${_two(t.month)} ${_two(t.hour)}:${_two(t.minute)}';
+}
+
+String _readSummary(ScanEvent event) {
+  final parts = <String>[
+    if (event.lot != null && event.lot!.isNotEmpty) 'Lote ${event.lot}',
+    if (event.expiry != null)
+      'Val. ${_two(event.expiry!.month)}/${event.expiry!.year}',
+    if (event.serialNumber != null && event.serialNumber!.isNotEmpty)
+      'SN ${event.serialNumber}',
+  ];
+  return parts.isEmpty ? 'Código de barras' : parts.join(' · ');
+}
+
+class _CodeChip extends StatelessWidget {
+  const _CodeChip({required this.label, required this.value});
 
   final String label;
   final String value;
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
+    final theme = Theme.of(context);
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: context.s(12),
+        vertical: context.s(7),
+      ),
+      decoration: BoxDecoration(
+        color: AppPalette.surfaceMuted,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: AppPalette.textSecondary,
+            ),
+          ),
+          SizedBox(width: context.s(8)),
+          Text(
+            value,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Rótulo pequeno por cima, valor legível por baixo.
+class _FieldLine extends StatelessWidget {
+  const _FieldLine({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: context.s(12)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.labelMedium),
-          SizedBox(height: context.s(6)),
-          Text(value, style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: AppPalette.textSecondary,
+            ),
+          ),
+          SizedBox(height: context.s(2)),
+          Text(value, style: theme.textTheme.bodyLarge),
         ],
       ),
     );
   }
 }
 
-class _MetadataLine extends StatelessWidget {
-  const _MetadataLine({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: context.s(10)),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: context.s(132),
-            child: Text(label, style: Theme.of(context).textTheme.bodySmall),
-          ),
-          Expanded(
-            child: Text(value, style: Theme.of(context).textTheme.bodyMedium),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LinkRow extends StatelessWidget {
-  const _LinkRow({
-    required this.label,
-    required this.value,
-    required this.onTap,
-  });
-
-  final String label;
-  final String? value;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = value != null && value!.isNotEmpty;
-    return Padding(
-      padding: EdgeInsets.only(bottom: context.s(10)),
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(context.s(12)),
-        child: Padding(
-          padding: EdgeInsets.symmetric(vertical: context.s(8)),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-              ),
-              Text(
-                enabled ? 'Abrir' : 'Indisponível',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: enabled
-                      ? AppPalette.textSecondary
-                      : AppPalette.textMuted,
-                ),
-              ),
-              SizedBox(width: context.s(6)),
-              Icon(
-                enabled ? Icons.open_in_new : Icons.remove,
-                size: context.s(18),
-                color: enabled
-                    ? AppPalette.textSecondary
-                    : AppPalette.textMuted,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EventCard extends StatelessWidget {
-  const _EventCard({
+class _EventTile extends StatelessWidget {
+  const _EventTile({
     required this.event,
+    required this.snapshot,
     required this.onDelete,
-    required this.onShowRaw,
+    required this.onOpen,
     this.anchorDelete = false,
   });
 
   final ScanEvent event;
+  final ScanSnapshot? snapshot;
   final bool anchorDelete;
   final VoidCallback? onDelete;
-  final VoidCallback onShowRaw;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final style = event.isDeleted
-        ? Theme.of(context).textTheme.bodyMedium?.copyWith(
+    final theme = Theme.of(context);
+    final deleted = event.isDeleted;
+    final muted = deleted
+        ? TextStyle(
             decoration: TextDecoration.lineThrough,
             color: AppPalette.textMuted,
           )
-        : Theme.of(context).textTheme.bodyMedium;
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(context.s(16)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    event.serialNumber == null || event.serialNumber!.isEmpty
-                        ? 'Sem número de série'
-                        : context.trFormat(r'SN $serialNumber', {
-                            'serialNumber': event.serialNumber,
-                          }),
-                    style: Theme.of(context).textTheme.titleMedium,
+        : null;
+    final jpeg = snapshot?.jpeg;
+    final deleteButton = IconButton(
+      tooltip: 'Apagar leitura',
+      onPressed: onDelete,
+      icon: const Icon(Icons.delete_outline),
+    );
+    return ListTile(
+      onTap: onOpen,
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(context.s(8)),
+        child: SizedBox.square(
+          dimension: context.s(48),
+          child: jpeg != null && jpeg.isNotEmpty
+              ? Image.memory(
+                  Uint8List.fromList(jpeg),
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                )
+              : ColoredBox(
+                  color: AppPalette.surfaceMuted,
+                  child: Icon(
+                    event.serialNumber != null
+                        ? Icons.qr_code_2_rounded
+                        : Icons.barcode_reader,
+                    color: AppPalette.textSecondary,
                   ),
                 ),
-                if (anchorDelete)
-                  TourTargetAnchor(
-                    targetId: AppTourTargetId.productDetailDeleteAction,
-                    child: IconButton(
-                      onPressed: onDelete,
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                  )
-                else
-                  IconButton(
-                    onPressed: onDelete,
-                    icon: const Icon(Icons.delete_outline),
-                  ),
-              ],
+        ),
+      ),
+      title: Text(
+        deleted
+            ? '${_when(event.createdAt)} · apagada'
+            : _when(event.createdAt),
+        style: theme.textTheme.titleSmall?.merge(muted),
+      ),
+      subtitle: Text(
+        [
+          _readSummary(event),
+          if (snapshot != null && snapshot!.seenWith.isNotEmpty)
+            'Junto: ${snapshot!.seenWith}',
+        ].join('\n'),
+        style: theme.textTheme.bodySmall?.merge(muted),
+      ),
+      isThreeLine: snapshot != null && snapshot!.seenWith.isNotEmpty,
+      trailing: anchorDelete
+          ? TourTargetAnchor(
+              targetId: AppTourTargetId.productDetailDeleteAction,
+              child: deleteButton,
+            )
+          : deleteButton,
+    );
+  }
+}
+
+/// Tudo o que se sabe de uma leitura: foto, códigos à vista e o código lido.
+class _ReadDetailsSheet extends StatelessWidget {
+  const _ReadDetailsSheet({required this.event, required this.snapshot});
+
+  final ScanEvent event;
+  final ScanSnapshot? snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final jpeg = snapshot?.jpeg;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          context.s(20),
+          0,
+          context.s(20),
+          context.s(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Leitura de ${_when(event.createdAt)}',
+              style: theme.textTheme.titleLarge,
             ),
-            if (event.lot != null && event.lot!.isNotEmpty)
+            SizedBox(height: context.s(12)),
+            if (jpeg != null && jpeg.isNotEmpty)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(context.s(12)),
+                child: Image.memory(
+                  Uint8List.fromList(jpeg),
+                  fit: BoxFit.contain,
+                ),
+              )
+            else
               Text(
-                context.trFormat(r'Lote $lot', {'lot': event.lot}),
-                style: style,
+                'Sem foto. Para guardar uma foto de cada leitura, ligue '
+                'a opção nas Definições › Leitor.',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: AppPalette.textSecondary,
+                ),
               ),
-            if (event.expiry != null)
-              Text(
-                context.trFormat(r'Validade $expiry', {
-                  'expiry':
-                      '${event.expiry!.day.toString().padLeft(2, '0')}/${event.expiry!.month.toString().padLeft(2, '0')}/${event.expiry!.year}',
-                }),
-                style: style,
+            SizedBox(height: context.s(16)),
+            _FieldLine(label: 'Leitura', value: _readSummary(event)),
+            if (snapshot != null && snapshot!.seenWith.isNotEmpty)
+              _FieldLine(
+                label: 'Outros códigos à vista',
+                value: snapshot!.seenWith,
               ),
             Text(
-              event.createdAt
-                  .toLocal()
-                  .toIso8601String()
-                  .substring(0, 16)
-                  .replaceFirst('T', ' '),
-              style: style,
+              'Código lido',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: AppPalette.textSecondary,
+              ),
             ),
-            SizedBox(height: context.s(10)),
-            TextButton(onPressed: onShowRaw, child: const Text('Ver raw')),
+            SizedBox(height: context.s(2)),
+            SelectableText(
+              event.raw.replaceAll('\u001d', ' ⟨GS⟩ '),
+              style: theme.textTheme.bodyMedium,
+            ),
           ],
         ),
       ),

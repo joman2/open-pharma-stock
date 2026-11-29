@@ -34,6 +34,20 @@ class ScanEvents extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+/// Modo de verificação: foto pequena do que a câmara via e os outros códigos
+/// à vista no momento da leitura, para saber depois que caixa foi.
+@DataClassName('ScanSnapshotRow')
+class ScanSnapshots extends Table {
+  TextColumn get eventId => text()();
+  TextColumn get sessionId => text()();
+  BlobColumn get jpeg => blob().nullable()();
+  TextColumn get seenWith => text().withDefault(const Constant(''))();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {eventId};
+}
+
 @DataClassName('MedicationCatalogEntryRow')
 class MedicationCatalogEntries extends Table {
   @override
@@ -114,6 +128,7 @@ class MedicationCatalogStateTable extends Table {
   tables: [
     InventorySessions,
     ScanEvents,
+    ScanSnapshots,
     MedicationCatalogEntries,
     MedicationLookupCodes,
     MedicationEnrichmentStatuses,
@@ -127,7 +142,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -175,6 +190,9 @@ class AppDatabase extends _$AppDatabase {
         await customStatement(
           'ALTER TABLE inventory_sessions ADD COLUMN barcode_quantity_prompt_enabled INTEGER NOT NULL DEFAULT 0',
         );
+      }
+      if (from < 7) {
+        await migrator.createTable(scanSnapshots);
       }
     },
   );
