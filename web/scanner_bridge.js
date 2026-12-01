@@ -398,7 +398,9 @@
     }
     return n ? sum2 / n - (sum / n) ** 2 : 0;
   };
-  global.opsScannerSnapshot = async () => {
+  // frames = 1: a imagem deste instante (a da leitura), para marcar o
+  // código no sítio certo; mais imagens = a mais nítida (fotos guardadas).
+  global.opsScannerSnapshot = async (frames = 6) => {
     const video = lastVideo;
     if (!video || !states.get(video)?.active || !video.videoWidth) return '';
     try {
@@ -407,7 +409,7 @@
       const scale = Math.min(1, 800 / Math.max(region.w, region.h));
       const outW = Math.round(region.w * scale), outH = Math.round(region.h * scale);
       let best = null, bestScore = -1;
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < frames; i++) {
         if (i > 0) await new Promise(resolve => setTimeout(resolve, 110));
         if (!states.get(video)?.active) break;
         const score = sharpness(video, region);

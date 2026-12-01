@@ -1749,7 +1749,7 @@ class _InventoryPageState extends State<InventoryPage>
     if (needCnp.isNotEmpty) {
       // Uma só foto para todos os códigos desta imagem; cada pergunta marca
       // o seu código nela.
-      final photo = takeScannerSnapshot();
+      final photo = takeScannerSnapshot(instant: true);
       for (final track in ready) {
         if (needCnp.contains(track.raw)) {
           _cnpPhotoFor[track.raw] = (
@@ -2124,7 +2124,7 @@ class _InventoryPageState extends State<InventoryPage>
     // Foto da câmara só em memória (mesmo com "Guardar foto" desligado),
     // com o código em causa marcado, para saber de que caixa se trata.
     final shared = raw == null ? null : _cnpPhotoFor.remove(raw);
-    final photo = shared?.photo ?? takeScannerSnapshot();
+    final photo = shared?.photo ?? takeScannerSnapshot(instant: true);
     final quad = tracks.firstOrNull?.quad;
     final highlight =
         shared?.highlight ??
@@ -4424,7 +4424,9 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
     final field = TextField(
       key: const ValueKey('barcode-quantity-field'),
       controller: _field,
-      autofocus: true,
+      // Na repetição a janela é mais alta: o teclado taparia os botões, por
+      // isso só abre ao tocar no campo.
+      autofocus: !isRepeat,
       textAlign: TextAlign.center,
       // Sem espaço extra à volta (isCollapsed): o número fica à mesma
       // altura do das "Já contadas" e "Ficam".
@@ -4460,6 +4462,7 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
           context.s(20) + MediaQuery.viewInsetsOf(context).bottom,
         ),
         child: SingleChildScrollView(
+          reverse: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

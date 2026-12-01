@@ -2,6 +2,12 @@
 
 ## Unreleased - Web/PWA
 
+- The CNP question's photo is the frame of the read itself, so the outline
+  stays on the right code even if the phone moves.
+- The keyboard no longer opens by itself where it would hide part of the
+  question: the CNP question with a photo and "Quantas junta?" (tap the
+  field to type). The first quantity question still opens it.
+
 - EAN-8 and UPC-E become the GTIN-14 of the DataMatrix too.
 - Reading the box's "CNP" barcode always asks the quantity (Foi engano is
   there); the export adds lines with the same CNP.

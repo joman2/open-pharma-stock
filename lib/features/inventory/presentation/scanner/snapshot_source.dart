@@ -7,4 +7,6 @@ import 'snapshot_source_stub.dart'
     as impl;
 
 /// JPEG da imagem mais nítida da câmara no próximo meio segundo, ou null.
-Future<List<int>?> takeScannerSnapshot() => impl.takeScannerSnapshot();
+/// Com [instant], a imagem deste instante (sem esperar pela mais nítida).
+Future<List<int>?> takeScannerSnapshot({bool instant = false}) =>
+    impl.takeScannerSnapshot(instant: instant);

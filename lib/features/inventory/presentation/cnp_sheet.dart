@@ -167,7 +167,9 @@ class _CnpSheetState extends State<CnpSheet> {
               TextField(
                 key: const Key('cnp-field'),
                 controller: _controller,
-                autofocus: true,
+                // Com foto, vê-se a imagem primeiro: o teclado só abre ao
+                // tocar no campo.
+                autofocus: widget.photo == null,
                 keyboardType: TextInputType.number,
                 inputFormatters: [
                   FilteringTextInputFormatter.digitsOnly,
