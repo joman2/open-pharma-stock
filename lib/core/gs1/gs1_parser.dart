@@ -23,7 +23,18 @@ class Gs1Parser {
     '17': _AiSpec.fixed(6),
     '21': _AiSpec.variable(20),
     '240': _AiSpec.variable(30),
+    // Códigos nacionais de medicamento (NHRN): 714 é o CNP português; os
+    // outros são de outros países (ex.: 712 Espanha), não servem de CNP.
+    '710': _AiSpec.variable(20),
+    '711': _AiSpec.variable(20),
+    '712': _AiSpec.variable(20),
+    '713': _AiSpec.variable(20),
     '714': _AiSpec.variable(20),
+    '715': _AiSpec.variable(20),
+    '716': _AiSpec.variable(20),
+    '717': _AiSpec.variable(20),
+    '718': _AiSpec.variable(20),
+    '719': _AiSpec.variable(20),
   };
 
   ParsedGs1 parse(String raw) {

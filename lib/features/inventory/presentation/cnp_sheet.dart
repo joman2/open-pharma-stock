@@ -19,13 +19,18 @@ Future<String?> askCnp(
   required String name,
   required String productCode,
   String? progress,
+  String? foreignCountry,
 }) {
   return showAppBottomSheet<String>(
     context: context,
     backgroundColor: Theme.of(context).cardColor,
     isScrollControlled: true,
-    builder: (context) =>
-        CnpSheet(name: name, productCode: productCode, progress: progress),
+    builder: (context) => CnpSheet(
+      name: name,
+      productCode: productCode,
+      progress: progress,
+      foreignCountry: foreignCountry,
+    ),
   );
 }
 
@@ -35,6 +40,7 @@ class CnpSheet extends StatefulWidget {
     required this.name,
     required this.productCode,
     this.progress,
+    this.foreignCountry,
   });
 
   final String name;
@@ -42,6 +48,9 @@ class CnpSheet extends StatefulWidget {
 
   /// Ex.: "2 de 3" quando se pedem vários seguidos na exportação.
   final String? progress;
+
+  /// País do código nacional do DataMatrix (ex.: "Espanha"), se for de fora.
+  final String? foreignCountry;
 
   @override
   State<CnpSheet> createState() => _CnpSheetState();
@@ -100,9 +109,22 @@ class _CnpSheetState extends State<CnpSheet> {
             Text('Este código não é o CNP', style: theme.textTheme.titleLarge),
             SizedBox(height: context.s(6)),
             Text(
-              'O código de barras $barcode é do fabricante. Escreva o CNP '
-              '(7 dígitos) que está na caixa. Só se pede uma vez.',
+              widget.foreignCountry != null
+                  ? (widget.foreignCountry == 'outro país'
+                        ? 'O DataMatrix é de outro país e não traz o CNP '
+                              'português.'
+                        : 'O DataMatrix é de ${widget.foreignCountry} e não '
+                              'traz o CNP português.')
+                  : 'O código de barras $barcode é do fabricante.',
               style: theme.textTheme.bodyMedium,
+            ),
+            SizedBox(height: context.s(4)),
+            Text(
+              'Procure na caixa o «CNP» (7 dígitos, às vezes num '
+              'autocolante) e escreva-o. Só se pede uma vez.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
             SizedBox(height: context.s(16)),
             TextField(

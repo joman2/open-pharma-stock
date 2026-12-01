@@ -172,4 +172,48 @@ void main() {
     expect(links.cnpFor('03662042009693'), '3333333');
     expect(find.text('Falta 1 CNP'), findsOneWidget);
   });
+
+  testWidgets('with the keyboard open the code stays above the field', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final links = CnpLinks(await SharedPreferences.getInstance());
+    final products = MissingCnpProduct.fromEvents(
+      productCodes: ['03662042009693', '03662042014604'],
+      events: [
+        event('03662042009693', dataMatrix, DateTime(2026, 11, 30, 17)),
+        event('03662042014604', '3662042014604', DateTime(2026, 11, 30, 18)),
+      ],
+      quantities: const {},
+      nameOf: (_) => null,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MissingCnpPage(products: products, links: links),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Teclado numérico aberto (~330 px).
+    tester.view.viewInsets = const FakeViewPadding(bottom: 330);
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('missing-cnp-field'));
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    expect(find.text('Guardar e seguinte'), findsNothing);
+    final code = tester.getRect(find.byKey(const Key('read-code-datamatrix')));
+    final input = tester.getRect(field);
+    expect(code.bottom, lessThanOrEqualTo(input.top));
+    expect(code.top, greaterThanOrEqualTo(0));
+    expect(input.bottom, lessThanOrEqualTo(812 - 330));
+    // Enter guarda e passa ao seguinte sem fechar o teclado.
+    await tester.enterText(field, '1234567');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    expect(links.cnpFor('03662042009693'), '1234567');
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    expect(find.byKey(const Key('read-code-barcode')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

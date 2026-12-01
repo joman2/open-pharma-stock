@@ -228,34 +228,35 @@ class _MissingCnpPageState extends State<MissingCnpPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  context.s(20),
-                  context.s(4),
-                  context.s(20),
-                  context.s(8),
+              if (!(_typing(context) && _view == _View.oneByOne))
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    context.s(20),
+                    context.s(4),
+                    context.s(20),
+                    context.s(8),
+                  ),
+                  child: SegmentedButton<_View>(
+                    key: const Key('missing-cnp-view'),
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: _View.oneByOne,
+                        label: Text('Um a um'),
+                      ),
+                      ButtonSegment(value: _View.all, label: Text('Todos')),
+                    ],
+                    selected: {_view},
+                    onSelectionChanged: (value) => setState(() {
+                      _view = value.first;
+                      if (_view == _View.oneByOne) {
+                        _showIndex(_index);
+                      } else {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                      }
+                    }),
+                  ),
                 ),
-                child: SegmentedButton<_View>(
-                  key: const Key('missing-cnp-view'),
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(
-                      value: _View.oneByOne,
-                      label: Text('Um a um'),
-                    ),
-                    ButtonSegment(value: _View.all, label: Text('Todos')),
-                  ],
-                  selected: {_view},
-                  onSelectionChanged: (value) => setState(() {
-                    _view = value.first;
-                    if (_view == _View.oneByOne) {
-                      _showIndex(_index);
-                    } else {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                    }
-                  }),
-                ),
-              ),
               Expanded(
                 child: _view == _View.all
                     ? _allView(theme)
@@ -295,103 +296,138 @@ class _MissingCnpPageState extends State<MissingCnpPage> {
     );
   }
 
+  /// Teclado aberto: o ecrã passa a compacto, com o código por cima do
+  /// campo, para ler no balcão e escrever sem fechar o teclado.
+  bool _typing(BuildContext context) =>
+      MediaQuery.viewInsetsOf(context).bottom > 80;
+
+  Widget _cnpField(ThemeData theme, {bool compact = false}) {
+    return TextField(
+      key: const Key('missing-cnp-field'),
+      controller: _field,
+      focusNode: _focus,
+      keyboardType: TextInputType.number,
+      textInputAction: TextInputAction.next,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(7),
+      ],
+      style: theme.textTheme.headlineSmall?.copyWith(letterSpacing: 2),
+      decoration: InputDecoration(
+        labelText: 'CNP',
+        hintText: '7 dígitos',
+        isDense: compact,
+        helperText: compact ? null : 'Enter guarda e passa ao seguinte',
+      ),
+      onSubmitted: (_) {
+        if (CnpLinks.isValidCnp(_field.text)) {
+          _saveAndNext();
+        } else {
+          _focus.requestFocus();
+        }
+      },
+    );
+  }
+
+  /// Um só layout (o campo nunca é recriado, o teclado não fecha): com o
+  /// teclado aberto o código encolhe e fica por cima do campo, e saem o
+  /// botão grande (o Enter faz o mesmo) e os pormenores.
   Widget _oneView(ThemeData theme, MissingCnpProduct current) {
     final saved = _cnpOf(current);
-    return ListView(
+    final typing = _typing(context);
+    return Padding(
       padding: EdgeInsets.fromLTRB(
-        context.s(20),
+        context.s(typing ? 16 : 20),
         0,
-        context.s(20),
-        context.s(24),
+        context.s(typing ? 16 : 20),
+        context.s(typing ? 4 : 16),
       ),
-      children: [
-        Text(
-          '${_index + 1} de ${widget.products.length}'
-          '${saved != null ? ' · já tem CNP' : ''}',
-          style: theme.textTheme.labelLarge,
-        ),
-        SizedBox(height: context.s(4)),
-        Text(
-          current.name ?? 'Produto sem nome',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            typing
+                ? '${_index + 1} de ${widget.products.length} · '
+                      '${current.name ?? 'Produto sem nome'}'
+                : '${_index + 1} de ${widget.products.length}'
+                      '${saved != null ? ' · já tem CNP' : ''}',
+            key: const Key('missing-cnp-progress'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelLarge,
           ),
-        ),
-        SizedBox(height: context.s(2)),
-        Text(
-          [
-            current.quantity == 1 ? '1 caixa' : '${current.quantity} caixas',
-            if (current.lot != null && current.lot!.isNotEmpty)
-              'Lote ${current.lot}',
-            if (current.expiry != null) 'Val. ${_month(current.expiry!)}',
-          ].join(' · '),
-          style: theme.textTheme.bodyMedium,
-        ),
-        SizedBox(height: context.s(12)),
-        ReadCodeCard(
-          key: ValueKey(current.productCode),
-          productCode: current.productCode,
-          dataMatrixRaw: current.dataMatrixRaw,
-        ),
-        SizedBox(height: context.s(10)),
-        TextField(
-          key: const Key('missing-cnp-field'),
-          controller: _field,
-          focusNode: _focus,
-          keyboardType: TextInputType.number,
-          textInputAction: TextInputAction.next,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(7),
-          ],
-          style: theme.textTheme.headlineSmall?.copyWith(letterSpacing: 2),
-          decoration: const InputDecoration(
-            labelText: 'CNP',
-            hintText: '7 dígitos',
-            helperText: 'Enter guarda e passa ao seguinte',
-          ),
-          onSubmitted: (_) {
-            if (CnpLinks.isValidCnp(_field.text)) {
-              _saveAndNext();
-            } else {
-              _focus.requestFocus();
-            }
-          },
-        ),
-        SizedBox(height: context.s(12)),
-        Pressable(
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-            onPressed: CnpLinks.isValidCnp(_field.text) ? _saveAndNext : null,
-            icon: const Icon(Icons.check_rounded),
-            label: const Text('Guardar e seguinte', maxLines: 1),
-          ),
-        ),
-        SizedBox(height: context.s(8)),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-                onPressed: _index > 0 ? _previous : null,
-                icon: const Icon(Icons.chevron_left_rounded),
-                label: const Text('Anterior', maxLines: 1),
+          if (!typing) ...[
+            SizedBox(height: context.s(4)),
+            Text(
+              current.name ?? 'Produto sem nome',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
             ),
-            SizedBox(width: context.s(10)),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-                onPressed: _skip,
-                icon: const Icon(Icons.chevron_right_rounded),
-                label: const Text('Saltar', maxLines: 1),
+            SizedBox(height: context.s(2)),
+            Text(
+              [
+                current.quantity == 1
+                    ? '1 caixa'
+                    : '${current.quantity} caixas',
+                if (current.lot != null && current.lot!.isNotEmpty)
+                  'Lote ${current.lot}',
+                if (current.expiry != null) 'Val. ${_month(current.expiry!)}',
+              ].join(' · '),
+              style: theme.textTheme.bodyMedium,
+            ),
+          ],
+          SizedBox(height: context.s(typing ? 6 : 12)),
+          Expanded(
+            key: const Key('missing-cnp-code-area'),
+            child: SingleChildScrollView(
+              child: ReadCodeCard(
+                key: ValueKey(current.productCode),
+                productCode: current.productCode,
+                dataMatrixRaw: current.dataMatrixRaw,
+                compact: typing,
+              ),
+            ),
+          ),
+          SizedBox(height: context.s(typing ? 6 : 10)),
+          _cnpField(theme, compact: typing),
+          if (!typing) ...[
+            SizedBox(height: context.s(12)),
+            Pressable(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+                onPressed: CnpLinks.isValidCnp(_field.text)
+                    ? _saveAndNext
+                    : null,
+                icon: const Icon(Icons.check_rounded),
+                label: const Text('Guardar e seguinte', maxLines: 1),
               ),
             ),
           ],
-        ),
-      ],
+          SizedBox(height: context.s(typing ? 2 : 8)),
+          Row(
+            key: const Key('missing-cnp-nav'),
+            children: [
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: _index > 0 ? _previous : null,
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  label: const Text('Anterior', maxLines: 1),
+                ),
+              ),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: _skip,
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  label: const Text('Saltar', maxLines: 1),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

@@ -162,6 +162,8 @@ class _InventoryPageState extends State<InventoryPage>
   final Map<String, DateTime> _dataMatrixSeenAt = {};
   static const Duration _sameBoxWindow = Duration(seconds: 3);
 
+  static final RegExp _sevenDigits = RegExp(r'^\d{7}$');
+
   bool _dataMatrixSeenRecently(String productCode) {
     final seen = _dataMatrixSeenAt[productCode];
     return seen != null && DateTime.now().difference(seen) <= _sameBoxWindow;
@@ -1848,7 +1850,7 @@ class _InventoryPageState extends State<InventoryPage>
 
   Future<void> _registerLinear(String raw, List<TrackedCode> tracks) async {
     final format = tracks.first.format;
-    final normalized = await widget.repository.resolveProduct(
+    var normalized = await widget.repository.resolveProduct(
       sessionId: widget.session.id,
       raw: raw,
       formatHint: format,
@@ -1856,20 +1858,23 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted) {
       return;
     }
+    if (_sevenDigits.hasMatch(raw)) {
+      // Código "CNP" de um produto já ligado a esse CNP: conta nesse produto.
+      final all = widget.exporter.cnpLinks?.all ?? const <String, String>{};
+      final linked = _items
+          .where((item) => all[item.productCode] == raw)
+          .firstOrNull;
+      if (linked != null) {
+        normalized = NormalizedScan(
+          productCode: linked.productCode,
+          codeType: linked.codeType,
+        );
+      }
+    }
     if (_dataMatrixSeenRecently(normalized.productCode)) {
-      // Código de barras e DataMatrix da mesma caixa: já contou pelo
-      // DataMatrix (que distingue cada caixa). Não soma nem pergunta.
-      _tracker.setStatus(
-        tracks,
-        TrackedCodeStatus.alreadyCounted,
-        badge: 'pelo DataMatrix',
-      );
-      _setScannerVisualState(
-        ScannerVisualState.searching,
-        title: 'Mesma caixa',
-        feedback: 'Já contada pelo DataMatrix',
-        keepFor: const Duration(milliseconds: 1400),
-      );
+      // Código de barras e DataMatrix (ou o "CNP") da mesma caixa: já
+      // contou. Não soma nem pergunta.
+      _markSameBox(tracks, 'mesma caixa');
       return;
     }
     await _askCnpIfMissing(normalized, tracks);
@@ -2021,21 +2026,42 @@ class _InventoryPageState extends State<InventoryPage>
     }
     _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity, badge: 'CNP?');
     _isRegistering = true;
+    final dataMatrix = tracks
+        .where((t) => t.isDataMatrix)
+        .map((t) => t.raw)
+        .firstOrNull;
     String? cnp;
     try {
       cnp = await askCnp(
         context,
         name: _askNameFor(code, product.codeType),
         productCode: code,
+        foreignCountry: dataMatrix == null
+            ? null
+            : foreignNhrnCountry(dataMatrix),
       );
     } finally {
       _isRegistering = false;
+    }
+    if (cnp != null) {
+      // Ler a seguir o código "CNP" desta caixa não conta outra caixa.
+      _dataMatrixSeenAt[code] = DateTime.now();
     }
     if (cnp == null) {
       _cnpAskedLater.add(code);
       return;
     }
     await links.link(code, cnp);
+  }
+
+  void _markSameBox(List<TrackedCode> tracks, String badge) {
+    _tracker.setStatus(tracks, TrackedCodeStatus.alreadyCounted, badge: badge);
+    _setScannerVisualState(
+      ScannerVisualState.searching,
+      title: 'Mesma caixa',
+      feedback: 'Não conta outra vez',
+      keepFor: const Duration(milliseconds: 1400),
+    );
   }
 
   /// DataMatrix de um produto que já tem caixas contadas pelo código de

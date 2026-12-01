@@ -43,7 +43,11 @@ class ReadCodeCard extends StatefulWidget {
     super.key,
     required this.productCode,
     this.dataMatrixRaw,
+    this.compact = false,
   });
+
+  /// Mais pequeno (ex.: com o teclado aberto), para caber por cima do campo.
+  final bool compact;
 
   /// Código guardado do produto (GTIN-14, EAN ou CNP).
   final String productCode;
@@ -80,6 +84,9 @@ class _ReadCodeCardState extends State<ReadCodeCard> {
           SegmentedButton<_CodeKind>(
             key: const Key('read-code-kind'),
             showSelectedIcon: false,
+            style: widget.compact
+                ? const ButtonStyle(visualDensity: VisualDensity.compact)
+                : null,
             segments: const [
               ButtonSegment(
                 value: _CodeKind.dataMatrix,
@@ -93,10 +100,12 @@ class _ReadCodeCardState extends State<ReadCodeCard> {
             selected: {_kind},
             onSelectionChanged: (value) => setState(() => _kind = value.first),
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: widget.compact ? 6 : 10),
         ],
         Container(
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 14),
+          padding: widget.compact
+              ? const EdgeInsets.fromLTRB(16, 12, 16, 6)
+              : const EdgeInsets.fromLTRB(24, 24, 24, 14),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
@@ -104,7 +113,9 @@ class _ReadCodeCardState extends State<ReadCodeCard> {
           child: Column(
             children: [
               SizedBox(
-                height: dataMatrix ? 190 : 130,
+                height: widget.compact
+                    ? (dataMatrix ? 120 : 80)
+                    : (dataMatrix ? 190 : 130),
                 child: AspectRatio(
                   aspectRatio: dataMatrix ? 1 : 2.2,
                   child: CustomPaint(
@@ -123,12 +134,12 @@ class _ReadCodeCardState extends State<ReadCodeCard> {
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
+              SizedBox(height: widget.compact ? 4 : 10),
               Text(
                 ean,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.black,
-                  fontSize: 20,
+                  fontSize: widget.compact ? 16 : 20,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 1.5,
                 ),

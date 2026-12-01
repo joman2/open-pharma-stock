@@ -2,6 +2,15 @@
 
 ## Unreleased - Web/PWA
 
+- Foreign DataMatrix: the GS1 national codes 710-719 are recognised (710
+  Germany, 711 France, 712 Spain, 713 Brazil, 715 USA, 716 Italy, 717 Costa
+  Rica; 714 is the Portuguese CNP). The CNP question says which country the
+  DataMatrix is from and asks to type the CNP printed on the box.
+- Reading a box's own "CNP" barcode right after its DataMatrix/EAN no longer
+  counts another box.
+- "Faltam CNP" one by one: with the keyboard open the code shrinks and stays
+  above the field; Enter saves and moves on without closing the keyboard.
+
 - Export warning "Faltam N CNP" with "Escrever os CNP", "Exportar sem
   eles" and "Cancelar". The CNP screen opens one by one (Enter saves and
   moves on, Anterior to correct, Saltar) with a "Um a um | Todos" switch,
