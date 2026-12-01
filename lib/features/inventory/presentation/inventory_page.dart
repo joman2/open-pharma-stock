@@ -167,20 +167,6 @@ class _InventoryPageState extends State<InventoryPage>
   static bool _hasSerial(String raw) =>
       (Gs1Parser().parse(raw).serialNumber ?? '').isNotEmpty;
 
-  /// Caixas sem CNP vistas há pouco (por código de produto). O código de
-  /// barras "CNP" (7 dígitos) lido logo a seguir é dessa mesma caixa.
-  final Map<String, DateTime> _noCnpSeenAt = {};
-  static const Duration _cnpBarcodeWindow = Duration(seconds: 15);
-
-  /// Última vez que cada produto foi tratado (contado, CNP escrito ou "Não
-  /// contar"). O código "CNP" da mesma caixa lido logo a seguir não conta.
-  final Map<String, DateTime> _boxDoneAt = {};
-
-  bool _boxDoneRecently(String productCode) {
-    final at = _boxDoneAt[productCode];
-    return at != null && DateTime.now().difference(at) <= _cnpBarcodeWindow;
-  }
-
   bool _productHasCnp(String productCode) =>
       widget.exporter.cnpLinks?.cnpFor(productCode) != null ||
       widget.exporter.cnpByProductFrom(_events)[productCode] != null;
@@ -191,6 +177,26 @@ class _InventoryPageState extends State<InventoryPage>
   /// "1 de 2" para cada código sem CNP visto na mesma imagem.
   final Map<String, String> _cnpProgress = {};
 
+  /// Foto da imagem onde o código foi visto, e onde está o código nela.
+  final Map<
+    String,
+    ({Future<List<int>?> photo, Rect? highlight, double aspect})
+  >
+  _cnpPhotoFor = {};
+
+  /// Caixa do código na foto (0 a 1), a partir dos cantos no ecrã.
+  static Rect? _highlightFor(List<Offset> quad, Size preview) {
+    if (quad.isEmpty || preview.isEmpty) return null;
+    final xs = quad.map((p) => p.dx);
+    final ys = quad.map((p) => p.dy);
+    return Rect.fromLTRB(
+      xs.reduce(min) / preview.width,
+      ys.reduce(min) / preview.height,
+      xs.reduce(max) / preview.width,
+      ys.reduce(max) / preview.height,
+    );
+  }
+
   /// Estimativa rápida (sem base de dados) de que este código vai pedir CNP.
   bool _needsCnpQuick(String raw) {
     if (_sevenDigits.hasMatch(raw) || cnpFromGs1(raw) != null) return false;
@@ -200,15 +206,6 @@ class _InventoryPageState extends State<InventoryPage>
       return false;
     }
     return !_productHasCnp(normalized.productCode);
-  }
-
-  bool _noCnpBoxSeenRecently() {
-    final now = DateTime.now();
-    return _noCnpSeenAt.entries.any(
-      (entry) =>
-          now.difference(entry.value) <= _cnpBarcodeWindow &&
-          !_productHasCnp(entry.key),
-    );
   }
 
   bool _dataMatrixSeenRecently(String productCode) {
@@ -1713,9 +1710,6 @@ class _InventoryPageState extends State<InventoryPage>
       final normalized = normalizeScan(detection.raw);
       if (normalized.codeType == CodeType.gtin) {
         _dataMatrixSeenAt[normalized.productCode] = now;
-        if (cnpFromGs1(detection.raw) == null) {
-          _noCnpSeenAt[normalized.productCode] = now;
-        }
       }
     }
     final ready = _tracker.update(detections, now);
@@ -1750,6 +1744,22 @@ class _InventoryPageState extends State<InventoryPage>
     if (needCnp.length > 1) {
       for (var i = 0; i < needCnp.length; i++) {
         _cnpProgress[needCnp[i]] = '${i + 1} de ${needCnp.length}';
+      }
+    }
+    if (needCnp.isNotEmpty) {
+      // Uma só foto para todos os códigos desta imagem; cada pergunta marca
+      // o seu código nela.
+      final photo = takeScannerSnapshot();
+      for (final track in ready) {
+        if (needCnp.contains(track.raw)) {
+          _cnpPhotoFor[track.raw] = (
+            photo: photo,
+            highlight: _highlightFor(track.quad, previewSize),
+            aspect: previewSize.isEmpty
+                ? 4 / 3
+                : previewSize.width / previewSize.height,
+          );
+        }
       }
     }
     for (final track in ready) {
@@ -1911,10 +1921,6 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted) {
       return;
     }
-    _boxDoneAt[event.productCode] = DateTime.now();
-    if (!_productHasCnp(event.productCode)) {
-      _noCnpSeenAt[event.productCode] = DateTime.now();
-    }
     final total = _quantityFor(event.productCode, event.codeType);
     _tracker.setStatus(
       [track],
@@ -1948,23 +1954,10 @@ class _InventoryPageState extends State<InventoryPage>
         );
       }
     }
-    if (_sevenDigits.hasMatch(raw) &&
-        CnpLinks.isValidCnp(raw) &&
-        normalized.codeType != CodeType.gtin &&
-        _noCnpBoxSeenRecently()) {
-      // Código "CNP" de uma caixa sem CNP acabada de ler (DataMatrix ou
-      // EAN): é a mesma caixa. Não conta nem cria outro produto.
-      _markSameBox(tracks, 'mesma caixa');
-      return;
-    }
-    if (_sevenDigits.hasMatch(raw) &&
-        normalized.productCode != raw &&
-        _boxDoneRecently(normalized.productCode)) {
-      // Código "CNP" de uma caixa acabada de tratar pelo outro código.
-      _markSameBox(tracks, 'mesma caixa');
-      return;
-    }
+    // Código de barras (não o "CNP") com o DataMatrix da mesma caixa à
+    // vista: conta 1. O código "CNP" pergunta sempre a quantidade.
     if (!isGs1DataMatrixRaw(raw) &&
+        !_sevenDigits.hasMatch(raw) &&
         _dataMatrixSeenRecently(normalized.productCode)) {
       // Código de barras e DataMatrix (ou o "CNP") da mesma caixa: já
       // contou. Não soma nem pergunta.
@@ -1973,11 +1966,6 @@ class _InventoryPageState extends State<InventoryPage>
     }
     if (!await _ensureCnp(normalized, tracks, raw: raw)) {
       return;
-    }
-    if ((normalized.codeType == CodeType.gtin ||
-            normalized.codeType == CodeType.ean) &&
-        !_productHasCnp(normalized.productCode)) {
-      _noCnpSeenAt[normalized.productCode] = DateTime.now();
     }
     final existing = _quantityFor(normalized.productCode, normalized.codeType);
     var additions = tracks.length;
@@ -2010,7 +1998,6 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
       if (toAdd == null || toAdd <= 0) {
-        _boxDoneAt[normalized.productCode] = DateTime.now();
         _tracker.setStatus(
           tracks,
           TrackedCodeStatus.alreadyCounted,
@@ -2054,13 +2041,6 @@ class _InventoryPageState extends State<InventoryPage>
     unawaited(_saveSnapshotFor(raw, events.first));
     if (isGs1DataMatrixRaw(raw)) unawaited(_learnCnp(events));
     _applyAcceptedScans(events);
-    // O prazo do código "CNP" desta caixa conta a partir de agora (depois
-    // da pergunta da quantidade).
-    _boxDoneAt[events.first.productCode] = DateTime.now();
-    if (!_sevenDigits.hasMatch(raw) &&
-        !_productHasCnp(events.first.productCode)) {
-      _noCnpSeenAt[events.first.productCode] = DateTime.now();
-    }
     final total = existing + events.length;
     _tracker.setStatus(
       tracks,
@@ -2143,20 +2123,17 @@ class _InventoryPageState extends State<InventoryPage>
         (raw != null && isGs1DataMatrixRaw(raw) ? raw : null);
     // Foto da câmara só em memória (mesmo com "Guardar foto" desligado),
     // com o código em causa marcado, para saber de que caixa se trata.
-    final photo = takeScannerSnapshot();
-    final preview = _lastPreviewSize;
-    Rect? highlight;
+    final shared = raw == null ? null : _cnpPhotoFor.remove(raw);
+    final photo = shared?.photo ?? takeScannerSnapshot();
     final quad = tracks.firstOrNull?.quad;
-    if (quad != null && quad.isNotEmpty && !preview.isEmpty) {
-      final xs = quad.map((p) => p.dx);
-      final ys = quad.map((p) => p.dy);
-      highlight = Rect.fromLTRB(
-        xs.reduce(min) / preview.width,
-        ys.reduce(min) / preview.height,
-        xs.reduce(max) / preview.width,
-        ys.reduce(max) / preview.height,
-      );
-    }
+    final highlight =
+        shared?.highlight ??
+        (quad == null ? null : _highlightFor(quad, _lastPreviewSize));
+    final aspect =
+        shared?.aspect ??
+        (_lastPreviewSize.isEmpty
+            ? 4 / 3
+            : _lastPreviewSize.width / _lastPreviewSize.height);
     final progress = raw == null ? null : _cnpProgress.remove(raw);
     String? cnp;
     try {
@@ -2167,6 +2144,7 @@ class _InventoryPageState extends State<InventoryPage>
         progress: progress,
         photo: photo,
         highlight: highlight,
+        photoAspect: aspect,
         foreignCountry: dataMatrix == null
             ? null
             : foreignNhrnCountry(dataMatrix),
@@ -2177,15 +2155,10 @@ class _InventoryPageState extends State<InventoryPage>
     }
     if (!mounted) return false;
     if (cnp == null) {
-      // O código "CNP" desta caixa, se for lido a seguir, também não conta.
-      _noCnpSeenAt[code] = DateTime.now();
       _rejectNoCnp(tracks);
       return false;
     }
-    _boxDoneAt[code] = DateTime.now();
     await links.link(code, cnp);
-    // Ler a seguir o código "CNP" desta caixa não conta outra caixa.
-    _dataMatrixSeenAt[code] = DateTime.now();
     return true;
   }
 
@@ -4453,6 +4426,9 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
       controller: _field,
       autofocus: true,
       textAlign: TextAlign.center,
+      // Sem espaço extra à volta (isCollapsed): o número fica à mesma
+      // altura do das "Já contadas" e "Ficam".
+      textAlignVertical: TextAlignVertical.center,
       keyboardType: TextInputType.number,
       inputFormatters: [
         FilteringTextInputFormatter.digitsOnly,
@@ -4462,7 +4438,7 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
         fontWeight: FontWeight.w700,
       ),
       decoration: const InputDecoration(
-        isDense: true,
+        isCollapsed: true,
         hintText: '?',
         filled: false,
         border: InputBorder.none,
@@ -4494,15 +4470,17 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium,
               ),
-              SizedBox(height: context.s(2)),
-              Text(
-                widget.cnp != null ? 'CNP ${widget.cnp}' : 'Sem CNP',
-                key: const ValueKey('barcode-quantity-cnp'),
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: widget.cnp != null ? null : palette.warningText,
-                  fontWeight: FontWeight.w700,
+              if (!widget.name.startsWith('CNP ')) ...[
+                SizedBox(height: context.s(2)),
+                Text(
+                  widget.cnp != null ? 'CNP ${widget.cnp}' : 'Sem CNP',
+                  key: const ValueKey('barcode-quantity-cnp'),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: widget.cnp != null ? null : palette.warningText,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
+              ],
               if (widget.note != null) ...[
                 SizedBox(height: context.s(4)),
                 Text(widget.note!, style: theme.textTheme.bodySmall),

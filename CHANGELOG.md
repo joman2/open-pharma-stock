@@ -2,6 +2,13 @@
 
 ## Unreleased - Web/PWA
 
+- EAN-8 and UPC-E become the GTIN-14 of the DataMatrix too.
+- Reading the box's "CNP" barcode always asks the quantity (Foi engano is
+  there); the export adds lines with the same CNP.
+- The CNP question scrolls above the keyboard; the photo is the whole
+  camera image (shared by "1 de N" codes) with the asked code outlined.
+- "Juntar" number aligned with the other two.
+
 - UPC-A (12 digits) and ITF-14 barcodes become the same GTIN-14 as the
   box's DataMatrix: no more two products (and two CNP questions) per box.
 - The box's "CNP" barcode read within 15 s of handling that box (counted,

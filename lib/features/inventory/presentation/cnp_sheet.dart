@@ -23,6 +23,7 @@ Future<String?> askCnp(
   bool counting = false,
   Future<List<int>?>? photo,
   Rect? highlight,
+  double photoAspect = 4 / 3,
 }) {
   return showAppBottomSheet<String>(
     context: context,
@@ -36,6 +37,7 @@ Future<String?> askCnp(
       counting: counting,
       photo: photo,
       highlight: highlight,
+      photoAspect: photoAspect,
     ),
   );
 }
@@ -50,7 +52,11 @@ class CnpSheet extends StatefulWidget {
     this.counting = false,
     this.photo,
     this.highlight,
+    this.photoAspect = 4 / 3,
   });
+
+  /// Proporção da imagem da câmara (largura / altura).
+  final double photoAspect;
 
   /// Imagem da câmara no momento da leitura (só em memória).
   final Future<List<int>?>? photo;
@@ -108,85 +114,97 @@ class _CnpSheetState extends State<CnpSheet> {
           context.s(20),
           context.s(20) + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.progress != null)
+        // Com o teclado aberto desliza: o campo e os botões ficam sempre
+        // por cima do teclado (reverse: o fundo é o que se vê).
+        child: SingleChildScrollView(
+          reverse: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.progress != null)
+                Text(
+                  widget.progress!,
+                  key: const Key('cnp-progress'),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              if (widget.photo != null)
+                _CnpPhoto(
+                  photo: widget.photo!,
+                  highlight: widget.highlight,
+                  aspect: widget.photoAspect,
+                  height: MediaQuery.viewInsetsOf(context).bottom > 80
+                      ? 90
+                      : 170,
+                ),
               Text(
-                widget.progress!,
-                key: const Key('cnp-progress'),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                widget.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
+              ),
+              SizedBox(height: context.s(6)),
+              Text('Falta o CNP', style: theme.textTheme.titleLarge),
+              SizedBox(height: context.s(6)),
+              Text(
+                widget.foreignCountry != null
+                    ? 'DataMatrix de ${widget.foreignCountry}: sem CNP.'
+                    : 'O código de barras não é o CNP.',
+                style: theme.textTheme.bodyMedium,
+              ),
+              SizedBox(height: context.s(4)),
+              Text(
+                widget.counting
+                    ? 'Escreva o CNP da caixa (7 dígitos). Sem CNP não conta.'
+                    : 'Escreva o CNP da caixa (7 dígitos).',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            if (widget.photo != null)
-              _CnpPhoto(photo: widget.photo!, highlight: widget.highlight),
-            Text(
-              widget.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium,
-            ),
-            SizedBox(height: context.s(6)),
-            Text('Falta o CNP', style: theme.textTheme.titleLarge),
-            SizedBox(height: context.s(6)),
-            Text(
-              widget.foreignCountry != null
-                  ? 'DataMatrix de ${widget.foreignCountry}: sem CNP.'
-                  : 'O código de barras não é o CNP.',
-              style: theme.textTheme.bodyMedium,
-            ),
-            SizedBox(height: context.s(4)),
-            Text(
-              widget.counting
-                  ? 'Escreva o CNP da caixa (7 dígitos). Sem CNP não conta.'
-                  : 'Escreva o CNP da caixa (7 dígitos).',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+              SizedBox(height: context.s(16)),
+              TextField(
+                key: const Key('cnp-field'),
+                controller: _controller,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(7),
+                ],
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  letterSpacing: 2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'CNP',
+                  hintText: '7 dígitos',
+                ),
+                onSubmitted: (_) {
+                  if (_valid) _close(_controller.text);
+                },
               ),
-            ),
-            SizedBox(height: context.s(16)),
-            TextField(
-              key: const Key('cnp-field'),
-              controller: _controller,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(7),
-              ],
-              style: theme.textTheme.headlineSmall?.copyWith(
-                letterSpacing: 2,
-                fontFeatures: const [FontFeature.tabularFigures()],
+              SizedBox(height: context.s(16)),
+              Pressable(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+                  onPressed: _valid ? () => _close(_controller.text) : null,
+                  icon: const Icon(Icons.check_rounded),
+                  label: const Text('Guardar CNP', maxLines: 1),
+                ),
               ),
-              decoration: const InputDecoration(
-                labelText: 'CNP',
-                hintText: '7 dígitos',
+              SizedBox(height: context.s(6)),
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+                onPressed: _close,
+                child: Text(
+                  widget.counting ? 'Não contar' : 'Cancelar',
+                  maxLines: 1,
+                ),
               ),
-              onSubmitted: (_) {
-                if (_valid) _close(_controller.text);
-              },
-            ),
-            SizedBox(height: context.s(16)),
-            Pressable(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-                onPressed: _valid ? () => _close(_controller.text) : null,
-                icon: const Icon(Icons.check_rounded),
-                label: const Text('Guardar CNP', maxLines: 1),
-              ),
-            ),
-            SizedBox(height: context.s(6)),
-            TextButton(
-              style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
-              onPressed: _close,
-              child: Text(
-                widget.counting ? 'Não contar' : 'Cancelar',
-                maxLines: 1,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -196,10 +214,17 @@ class _CnpSheetState extends State<CnpSheet> {
 /// Foto da câmara com o código em causa marcado. Pequena: só para saber de
 /// que caixa se trata.
 class _CnpPhoto extends StatelessWidget {
-  const _CnpPhoto({required this.photo, this.highlight});
+  const _CnpPhoto({
+    required this.photo,
+    this.highlight,
+    this.height = 120,
+    this.aspect = 4 / 3,
+  });
 
   final Future<List<int>?> photo;
   final Rect? highlight;
+  final double height;
+  final double aspect;
 
   @override
   Widget build(BuildContext context) {
@@ -210,21 +235,28 @@ class _CnpPhoto extends StatelessWidget {
         if (bytes == null || bytes.isEmpty) return const SizedBox.shrink();
         return Padding(
           padding: EdgeInsets.only(bottom: context.s(8), top: context.s(4)),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+          // A foto inteira, com a proporção da câmara: a moldura fica
+          // exatamente à volta do código de que se pede o CNP.
+          child: Center(
             child: SizedBox(
-              height: 120,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.memory(
-                    Uint8List.fromList(bytes),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
+              height: height,
+              child: AspectRatio(
+                aspectRatio: aspect,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.memory(
+                        Uint8List.fromList(bytes),
+                        fit: BoxFit.fill,
+                        gaplessPlayback: true,
+                      ),
+                      if (highlight != null)
+                        CustomPaint(painter: _HighlightPainter(highlight!)),
+                    ],
                   ),
-                  if (highlight != null)
-                    CustomPaint(painter: _HighlightPainter(highlight!)),
-                ],
+                ),
               ),
             ),
           ),

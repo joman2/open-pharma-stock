@@ -16,9 +16,15 @@ void main() {
       expect(result.codeType, CodeType.gtin);
     });
 
-    test('returns EAN for 8 digit codes', () {
+    test('returns the GTIN-14 for valid EAN-8 codes', () {
       final result = normalizeScan('12345670');
-      expect(result.productCode, '12345670');
+      expect(result.productCode, '00000012345670');
+      expect(result.codeType, CodeType.gtin);
+    });
+
+    test('keeps 8 digits with a wrong check digit as EAN', () {
+      final result = normalizeScan('12345678');
+      expect(result.productCode, '12345678');
       expect(result.codeType, CodeType.ean);
     });
 

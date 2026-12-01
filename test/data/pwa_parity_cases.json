@@ -41,10 +41,10 @@
       {"op": "deleteFirstEvent"}
     ],
     "expected": {
-      "items": [{"productCode": "12345670", "codeType": "EAN", "qty": 1}],
+      "items": [{"productCode": "00000012345670", "codeType": "GTIN", "qty": 1}],
       "events": [
-        {"productCode": "12345670", "codeType": "EAN", "raw": "12345670", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": true},
-        {"productCode": "12345670", "codeType": "EAN", "raw": "12345670", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": false}
+        {"productCode": "00000012345670", "codeType": "GTIN", "raw": "12345670", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": true},
+        {"productCode": "00000012345670", "codeType": "GTIN", "raw": "12345670", "serialNumber": null, "lot": null, "expiry": null, "isDeleted": false}
       ]
     }
   },

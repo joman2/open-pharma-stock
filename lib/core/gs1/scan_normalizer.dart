@@ -81,6 +81,23 @@ NormalizedScan normalizeScan(String raw, {String? formatHint}) {
     return NormalizedScan(productCode: cleaned, codeType: CodeType.gtin);
   }
 
+  // UPC-E (código curto americano): expande para UPC-A e daí para GTIN-14.
+  final hint = formatHint?.toUpperCase().replaceAll('-', '_');
+  if (hint == 'UPC_E') {
+    final upcA = expandUpcE(cleaned);
+    if (upcA != null) {
+      return NormalizedScan(productCode: '00$upcA', codeType: CodeType.gtin);
+    }
+  }
+
+  // EAN-8: o GTIN-14 leva 6 zeros à esquerda (o mesmo do DataMatrix).
+  if (RegExp(r'^\d{8}$').hasMatch(cleaned) && _gtinCheckOk(cleaned)) {
+    return NormalizedScan(
+      productCode: '000000$cleaned',
+      codeType: CodeType.gtin,
+    );
+  }
+
   if (RegExp(r'^\d{8}$').hasMatch(cleaned)) {
     return NormalizedScan(productCode: cleaned, codeType: CodeType.ean);
   }
@@ -96,4 +113,37 @@ bool _gtinCheckOk(String digits) {
     sum += i.isEven ? d * 3 : d;
   }
   return (10 - sum % 10) % 10 == digits.codeUnitAt(digits.length - 1) - 48;
+}
+
+/// UPC-E (6, 7 ou 8 dígitos: sistema + 6 dados + controlo) para UPC-A de
+/// 12 dígitos, pela regra GS1. Null se não for um UPC-E válido.
+String? expandUpcE(String value) {
+  var digits = value;
+  if (!RegExp(r'^\d{6,8}$').hasMatch(digits)) return null;
+  if (digits.length == 6) digits = '0$digits';
+  final ns = digits[0];
+  if (ns != '0' && ns != '1') return null;
+  final d = digits.substring(1, 7);
+  final last = d[5];
+  final String body;
+  switch (last) {
+    case '0' || '1' || '2':
+      body = '${d.substring(0, 2)}${last}0000${d.substring(2, 5)}';
+    case '3':
+      body = '${d.substring(0, 3)}00000${d.substring(3, 5)}';
+    case '4':
+      body = '${d.substring(0, 4)}00000${d[4]}';
+    default:
+      body = '${d.substring(0, 5)}0000$last';
+  }
+  final withoutCheck = '$ns$body';
+  // Calcula o dígito de controlo do UPC-A.
+  var sum = 0;
+  for (var i = 0; i < withoutCheck.length; i++) {
+    final n = withoutCheck.codeUnitAt(withoutCheck.length - 1 - i) - 48;
+    sum += i.isEven ? n * 3 : n;
+  }
+  final check = (10 - sum % 10) % 10;
+  if (digits.length == 8 && digits[7] != '$check') return null;
+  return '$withoutCheck$check';
 }

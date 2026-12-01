@@ -20,4 +20,15 @@ void main() {
     expect(normalizeScan('00300652439228').productCode, '00300652439228');
     expect(normalizeScan('00300652439229').codeType, CodeType.raw);
   });
+
+  test('UPC-E and EAN-8 become the GTIN-14 of the DataMatrix', () {
+    expect(expandUpcE('04252614'), '042100005264');
+    final upcE = normalizeScan('04252614', formatHint: 'UPC_E');
+    expect(upcE.productCode, '00042100005264');
+    expect(upcE.codeType, CodeType.gtin);
+    final ean8 = normalizeScan('96385074');
+    expect(ean8.productCode, '00000096385074');
+    expect(ean8.codeType, CodeType.gtin);
+    expect(normalizeScan('0100000096385074').productCode, ean8.productCode);
+  });
 }
