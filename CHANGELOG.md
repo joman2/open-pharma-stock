@@ -2,6 +2,15 @@
 
 ## Unreleased - Web/PWA
 
+- One box, two codes: a barcode seen with the DataMatrix of the same
+  product counts once (by the DataMatrix). A DataMatrix read after boxes
+  were counted by barcode asks "Esta caixa já foi contada pelo código de
+  barras?"; "Sim" swaps the reads (total unchanged, lot and expiry added).
+- "Quantas caixas" opens empty (no preset 1, no quick picks) and, on
+  repeats, shows the sum: Já contadas + Juntar = Ficam.
+- Inventory list: a discreet "Sem CNP" mark, and at the end every product
+  without CNP with its box code redrawn and a CNP field, one by one.
+
 - "Faltam CNP": from the export warning, one product at a time with its box
   code redrawn from the read data (DataMatrix with the same content, or the
   EAN barcode) for the Sifarma counter reader, plus lot, expiry and count.

@@ -339,3 +339,158 @@ class _MissingCnpPageState extends State<MissingCnpPage> {
   static String _month(DateTime date) =>
       '${date.month.toString().padLeft(2, '0')}/${date.year}';
 }
+
+/// Fim da lista do inventário: todos os produtos sem CNP, cada um com o
+/// código da caixa desenhado (DataMatrix primeiro, se houver) e o campo do
+/// CNP ao lado. Escreve-se um a um sem abrir nenhuma página.
+class MissingCnpList extends StatelessWidget {
+  const MissingCnpList({
+    super.key,
+    required this.products,
+    required this.links,
+    required this.onSaved,
+  });
+
+  final List<MissingCnpProduct> products;
+  final CnpLinks links;
+  final VoidCallback onSaved;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      key: const Key('missing-cnp-list'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(height: context.s(18)),
+        Text(
+          products.length == 1
+              ? 'Falta 1 CNP'
+              : 'Faltam ${products.length} CNP',
+          style: theme.textTheme.titleMedium,
+        ),
+        SizedBox(height: context.s(2)),
+        Text(
+          'Sem CNP não entram no ficheiro do Sifarma. Leia o código com o '
+          'leitor do Sifarma e escreva o CNP.',
+          style: theme.textTheme.bodySmall,
+        ),
+        SizedBox(height: context.s(10)),
+        for (final product in products)
+          _MissingCnpRow(
+            key: ValueKey('missing-${product.productCode}'),
+            product: product,
+            links: links,
+            onSaved: onSaved,
+          ),
+      ],
+    );
+  }
+}
+
+class _MissingCnpRow extends StatefulWidget {
+  const _MissingCnpRow({
+    super.key,
+    required this.product,
+    required this.links,
+    required this.onSaved,
+  });
+
+  final MissingCnpProduct product;
+  final CnpLinks links;
+  final VoidCallback onSaved;
+
+  @override
+  State<_MissingCnpRow> createState() => _MissingCnpRowState();
+}
+
+class _MissingCnpRowState extends State<_MissingCnpRow> {
+  final _field = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _field.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!CnpLinks.isValidCnp(_field.text)) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await widget.links.link(widget.product.productCode, _field.text);
+    widget.onSaved();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final product = widget.product;
+    final details = [
+      product.quantity == 1 ? '1 caixa' : '${product.quantity} caixas',
+      if (product.lot != null && product.lot!.isNotEmpty) 'Lote ${product.lot}',
+      if (product.expiry != null)
+        'Val. ${product.expiry!.month.toString().padLeft(2, '0')}/'
+            '${product.expiry!.year}',
+    ].join(' · ');
+    return Card(
+      margin: EdgeInsets.only(bottom: context.s(10)),
+      child: Padding(
+        padding: EdgeInsets.all(context.s(14)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              product.name ?? 'Produto sem nome',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+            Text(details, style: theme.textTheme.bodySmall),
+            SizedBox(height: context.s(10)),
+            ReadCodeCard(
+              productCode: product.productCode,
+              dataMatrixRaw: product.dataMatrixRaw,
+            ),
+            SizedBox(height: context.s(10)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: Key('missing-cnp-field-${product.productCode}'),
+                    controller: _field,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(7),
+                    ],
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      letterSpacing: 2,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'CNP',
+                      hintText: '7 dígitos',
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _save(),
+                  ),
+                ),
+                SizedBox(width: context.s(10)),
+                FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+                  onPressed: CnpLinks.isValidCnp(_field.text) ? _save : null,
+                  child: const Text('Guardar'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

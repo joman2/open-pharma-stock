@@ -42,6 +42,7 @@ import '../domain/inventory_repository.dart';
 import '../domain/models.dart';
 import 'cnp_sheet.dart';
 import 'missing_cnp_page.dart';
+import 'read_code_card.dart';
 import 'file_profile_editor.dart';
 import 'product_detail_page.dart';
 
@@ -154,6 +155,17 @@ class _InventoryPageState extends State<InventoryPage>
 
   /// Tempo para juntar caixas iguais que entram juntas na imagem.
   static const Duration _linearSettleDelay = Duration(milliseconds: 280);
+
+  /// Quando se viu, por GTIN, o DataMatrix de uma caixa. O código de barras
+  /// da mesma caixa visto perto disto é a mesma embalagem: conta pelo
+  /// DataMatrix e não pergunta nada.
+  final Map<String, DateTime> _dataMatrixSeenAt = {};
+  static const Duration _sameBoxWindow = Duration(seconds: 3);
+
+  bool _dataMatrixSeenRecently(String productCode) {
+    final seen = _dataMatrixSeenAt[productCode];
+    return seen != null && DateTime.now().difference(seen) <= _sameBoxWindow;
+  }
 
   @override
   void didChangeDependencies() {
@@ -1614,7 +1626,15 @@ class _InventoryPageState extends State<InventoryPage>
         ),
       );
     }
-    final ready = _tracker.update(detections, DateTime.now());
+    final now = DateTime.now();
+    for (final detection in detections) {
+      if (!detection.isDataMatrix) continue;
+      final normalized = normalizeScan(detection.raw);
+      if (normalized.codeType == CodeType.gtin) {
+        _dataMatrixSeenAt[normalized.productCode] = now;
+      }
+    }
+    final ready = _tracker.update(detections, now);
     _publishScannerHeadline();
     if (ready.isNotEmpty && (_settings?.value.saveReadPhotos ?? false)) {
       // Modo de verificação: a foto é tirada já, enquanto a caixa está à
@@ -1769,6 +1789,10 @@ class _InventoryPageState extends State<InventoryPage>
     } else {
       _applyAcceptedScans([event]);
     }
+    await _resolveSameBoxAsBarcode(event, track);
+    if (!mounted) {
+      return;
+    }
     // DataMatrix sem NN (ex.: caixas estrangeiras): já está contada, mas o
     // Sifarma precisa do CNP. Pede-o uma vez, como no código de barras.
     if (cnpFromGs1(track.raw) == null) {
@@ -1801,6 +1825,22 @@ class _InventoryPageState extends State<InventoryPage>
       formatHint: format,
     );
     if (!mounted) {
+      return;
+    }
+    if (_dataMatrixSeenRecently(normalized.productCode)) {
+      // Código de barras e DataMatrix da mesma caixa: já contou pelo
+      // DataMatrix (que distingue cada caixa). Não soma nem pergunta.
+      _tracker.setStatus(
+        tracks,
+        TrackedCodeStatus.alreadyCounted,
+        badge: 'pelo DataMatrix',
+      );
+      _setScannerVisualState(
+        ScannerVisualState.searching,
+        title: 'Mesma caixa',
+        feedback: 'Já contada pelo DataMatrix',
+        keepFor: const Duration(milliseconds: 1400),
+      );
       return;
     }
     await _askCnpIfMissing(normalized, tracks);
@@ -1967,6 +2007,49 @@ class _InventoryPageState extends State<InventoryPage>
       return;
     }
     await links.link(code, cnp);
+  }
+
+  /// DataMatrix de um produto que já tem caixas contadas pelo código de
+  /// barras: pode ser uma dessas caixas. Se a pessoa disser que é a mesma,
+  /// a leitura do código de barras dá lugar à do DataMatrix (o total não
+  /// muda e ganha lote e validade); senão, é mais uma caixa.
+  Future<void> _resolveSameBoxAsBarcode(
+    ScanEvent event,
+    TrackedCode track,
+  ) async {
+    final events = await widget.repository.listEventsForProduct(
+      widget.session.id,
+      event.productCode,
+    );
+    final byBarcode = [
+      for (final e in events)
+        if (!e.isDeleted && e.id != event.id && !isGs1DataMatrixRaw(e.raw)) e,
+    ];
+    if (byBarcode.isEmpty || !mounted) return;
+    _tracker.setStatus(
+      [track],
+      TrackedCodeStatus.needsQuantity,
+      badge: 'Mesma caixa?',
+    );
+    _isRegistering = true;
+    bool? same;
+    try {
+      same = await showAppBottomSheet<bool>(
+        context: context,
+        backgroundColor: Theme.of(context).cardColor,
+        isScrollControlled: true,
+        builder: (context) => _SameBoxSheet(
+          name: _askNameFor(event.productCode, event.codeType),
+          byBarcode: byBarcode.length,
+        ),
+      );
+    } finally {
+      _isRegistering = false;
+    }
+    if (same != true || !mounted) return;
+    byBarcode.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await widget.repository.deleteEvent(byBarcode.first.id);
+    await _reloadInventoryData();
   }
 
   void _announceRead(
@@ -2185,16 +2268,53 @@ class _InventoryPageState extends State<InventoryPage>
 
   /// Lista de produtos que só constrói os cartões que estão no ecrã
   /// (fluida mesmo com centenas de produtos).
-  Widget _buildProductsSliver() {
+  Widget _buildProductsSliver({bool withMissingCnp = false}) {
     final items = _filteredItems;
     if (items.isEmpty) {
       return SliverToBoxAdapter(child: _buildProductsTab());
     }
     final statsByCode = _eventStatsByCode;
-    return SliverList.builder(
+    final cnpByCode = widget.exporter.cnpByProductFrom(_events);
+    final missing = {
+      for (final item in _items)
+        if (item.qty > 0 && cnpByCode[item.productCode] == null)
+          item.productCode,
+    };
+    final list = SliverList.builder(
       itemCount: items.length,
-      itemBuilder: (context, index) =>
-          _buildProductTile(items[index], statsByCode, first: index == 0),
+      itemBuilder: (context, index) => _buildProductTile(
+        items[index],
+        statsByCode,
+        first: index == 0,
+        missingCnp: missing.contains(items[index].productCode),
+      ),
+    );
+    final links = widget.exporter.cnpLinks;
+    if (!withMissingCnp || missing.isEmpty || links == null) return list;
+    final products = MissingCnpProduct.fromEvents(
+      productCodes: [
+        for (final item in _items)
+          if (missing.contains(item.productCode)) item.productCode,
+      ],
+      events: _events,
+      quantities: {for (final item in _items) item.productCode: item.qty},
+      nameOf: (code) {
+        final item = _items.where((i) => i.productCode == code).firstOrNull;
+        final name = _askNameFor(code, item?.codeType ?? '');
+        return name.startsWith('EAN ') ? null : name;
+      },
+    );
+    return SliverMainAxisGroup(
+      slivers: [
+        list,
+        SliverToBoxAdapter(
+          child: MissingCnpList(
+            products: products,
+            links: links,
+            onSaved: () => setState(() {}),
+          ),
+        ),
+      ],
     );
   }
 
@@ -2202,6 +2322,7 @@ class _InventoryPageState extends State<InventoryPage>
     InventoryItem item,
     Map<String, _EventSummary> statsByCode, {
     required bool first,
+    bool missingCnp = false,
   }) {
     final fresh =
         DateTime.now().difference(item.lastScanAt) < const Duration(seconds: 2);
@@ -2217,6 +2338,7 @@ class _InventoryPageState extends State<InventoryPage>
               item: item,
               summary: statsByCode[item.productCode],
               resolution: _resolutionForCode(item.productCode, item.codeType),
+              missingCnp: missingCnp,
               onTap: () async {
                 if (_scannerOpen) {
                   await _closeScanner();
@@ -2464,7 +2586,7 @@ class _InventoryPageState extends State<InventoryPage>
             if (_activeTab == InventoryTab.products)
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: context.s(18)),
-                sliver: _buildProductsSliver(),
+                sliver: _buildProductsSliver(withMissingCnp: true),
               ),
             SliverToBoxAdapter(child: SizedBox(height: context.s(132))),
           ],
@@ -3312,12 +3434,16 @@ class _ProductCard extends StatelessWidget {
     required this.summary,
     required this.resolution,
     required this.onTap,
+    this.missingCnp = false,
   });
 
   final InventoryItem item;
   final _EventSummary? summary;
   final MedicationResolution? resolution;
   final VoidCallback onTap;
+
+  /// Sem CNP: não entra no ficheiro do Sifarma (marca discreta).
+  final bool missingCnp;
 
   @override
   Widget build(BuildContext context) {
@@ -3359,6 +3485,11 @@ class _ProductCard extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
+                        if (missingCnp)
+                          _MetaPill(
+                            label: 'Sem CNP',
+                            color: context.palette.warningText,
+                          ),
                         _MetaPill(label: _sourceLabel(resolution)),
                         _MetaPill(
                           label: item.codeType == CodeType.gtin
@@ -4051,12 +4182,9 @@ class _BarcodeQuantitySheet extends StatefulWidget {
 }
 
 class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
-  late int _add = max(1, widget.inView);
-  late final TextEditingController _field = TextEditingController(
-    text: '$_add',
-  );
-
-  static const _quick = [1, 2, 3, 4, 5, 6, 10, 12];
+  // Sem valor escolhido à partida: a pessoa diz sempre quantas são.
+  int _add = 0;
+  final TextEditingController _field = TextEditingController();
 
   String _boxes(int n) => n == 1 ? '1 caixa' : '$n caixas';
 
@@ -4068,6 +4196,11 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
       _field.selection = TextSelection.collapsed(offset: _field.text.length);
     }
   }
+
+  Widget _operator(ThemeData theme, String symbol) => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 30, 6, 0),
+    child: Text(symbol, style: theme.textTheme.headlineSmall),
+  );
 
   /// Fecha o teclado antes da gaveta, para não ficar o espaço dele.
   void _close(int value) {
@@ -4089,6 +4222,33 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
     final isRepeat = base > 0;
     final valid = _add >= 1;
     final unusual = _add > 50;
+    final field = TextField(
+      key: const ValueKey('barcode-quantity-field'),
+      controller: _field,
+      autofocus: true,
+      textAlign: TextAlign.center,
+      keyboardType: TextInputType.number,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(3),
+      ],
+      style: theme.textTheme.headlineMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+      ),
+      decoration: const InputDecoration(
+        isDense: true,
+        hintText: '?',
+        filled: false,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        contentPadding: EdgeInsets.zero,
+      ),
+      onChanged: (text) => _set(int.tryParse(text) ?? 0, fromField: true),
+      onSubmitted: (_) {
+        if (_add >= 1) _close(_add);
+      },
+    );
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -4111,87 +4271,83 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
               SizedBox(height: context.s(12)),
               Text(
                 isRepeat
-                    ? 'Quantas caixas a mais?'
+                    ? 'Este produto já tem ${_boxes(base)}.\nQuantas junta?'
                     : 'Quantas caixas deste produto?',
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              SizedBox(height: context.s(14)),
+              SizedBox(height: context.s(16)),
+              if (isRepeat)
+                // Conta à vista: já contadas + estas = ficam.
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _QuantityTile(
+                        label: 'Já contadas',
+                        child: Text(
+                          '$base',
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    _operator(theme, '+'),
+                    Expanded(
+                      child: _QuantityTile(
+                        label: 'Juntar',
+                        highlighted: true,
+                        child: field,
+                      ),
+                    ),
+                    _operator(theme, '='),
+                    Expanded(
+                      child: _QuantityTile(
+                        label: 'Ficam',
+                        child: Text(
+                          _add == 0 ? '–' : '${base + _add}',
+                          key: const ValueKey('barcode-quantity-total'),
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: palette.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Center(
+                  child: SizedBox(
+                    width: context.s(140),
+                    child: _QuantityTile(
+                      label: 'Caixas',
+                      highlighted: true,
+                      child: field,
+                    ),
+                  ),
+                ),
+              SizedBox(height: context.s(10)),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   IconButton.filledTonal(
                     tooltip: 'Menos uma',
-                    iconSize: 32,
+                    iconSize: 30,
                     onPressed: _add > 1 ? () => _set(_add - 1) : null,
                     icon: const Icon(Icons.remove_rounded),
                   ),
-                  SizedBox(
-                    width: context.s(120),
-                    child: TextField(
-                      key: const ValueKey('barcode-quantity-field'),
-                      controller: _field,
-                      textAlign: TextAlign.center,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(3),
-                      ],
-                      style: theme.textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        border: UnderlineInputBorder(),
-                      ),
-                      onTap: () => _field.selection = TextSelection(
-                        baseOffset: 0,
-                        extentOffset: _field.text.length,
-                      ),
-                      onChanged: (text) =>
-                          _set(int.tryParse(text) ?? 0, fromField: true),
-                    ),
-                  ),
+                  SizedBox(width: context.s(24)),
                   IconButton.filledTonal(
                     tooltip: 'Mais uma',
-                    iconSize: 32,
+                    iconSize: 30,
                     onPressed: _add < 999 ? () => _set(_add + 1) : null,
                     icon: const Icon(Icons.add_rounded),
                   ),
                 ],
               ),
-              SizedBox(height: context.s(12)),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: context.s(8),
-                runSpacing: context.s(8),
-                children: [
-                  for (final n in _quick)
-                    ChoiceChip(
-                      label: Text('$n'),
-                      showCheckmark: false,
-                      selected: _add == n,
-                      onSelected: (_) => _set(n),
-                    ),
-                ],
-              ),
-              if (isRepeat) ...[
-                SizedBox(height: context.s(14)),
-                Container(
-                  padding: EdgeInsets.all(context.s(12)),
-                  decoration: BoxDecoration(
-                    color: palette.surfaceMuted,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    'Já contou ${_boxes(base)}.\n'
-                    '$base + $_add = ${base + _add} no total',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium,
-                  ),
-                ),
-              ],
               if (unusual) ...[
                 SizedBox(height: context.s(10)),
                 Text(
@@ -4211,9 +4367,11 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                   icon: const Icon(Icons.check_rounded),
                   label: Text(
                     !valid
-                        ? 'Escreva quantas caixas'
+                        ? (isRepeat
+                              ? 'Escreva quantas junta'
+                              : 'Escreva quantas caixas')
                         : isRepeat
-                        ? 'Juntar ${_boxes(_add)}'
+                        ? 'Juntar $_add · ficam ${base + _add}'
                         : 'Contar ${_boxes(_add)}',
                     maxLines: 1,
                   ),
@@ -4237,10 +4395,108 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
   }
 }
 
-class _MetaPill extends StatelessWidget {
-  const _MetaPill({required this.label});
+/// Um número da conta da quantidade, com o nome por cima.
+class _QuantityTile extends StatelessWidget {
+  const _QuantityTile({
+    required this.label,
+    required this.child,
+    this.highlighted = false,
+  });
 
   final String label;
+  final Widget child;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = context.palette;
+    return Column(
+      children: [
+        Text(label, style: theme.textTheme.labelMedium),
+        const SizedBox(height: 4),
+        Container(
+          height: 64,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: palette.surfaceMuted,
+            borderRadius: BorderRadius.circular(12),
+            border: highlighted
+                ? Border.all(color: palette.accent, width: 2)
+                : null,
+          ),
+          child: child,
+        ),
+      ],
+    );
+  }
+}
+
+/// "Esta caixa já foi contada pelo código de barras?" — o DataMatrix de uma
+/// caixa que talvez já tenha entrado pelo código de barras.
+class _SameBoxSheet extends StatelessWidget {
+  const _SameBoxSheet({required this.name, required this.byBarcode});
+
+  final String name;
+  final int byBarcode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          context.s(20),
+          context.s(8),
+          context.s(20),
+          context.s(20),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(name, style: theme.textTheme.titleMedium),
+            SizedBox(height: context.s(6)),
+            Text(
+              'Esta caixa já foi contada pelo código de barras?',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            SizedBox(height: context.s(6)),
+            Text(
+              byBarcode == 1
+                  ? 'Há 1 caixa deste produto contada pelo código de barras.'
+                  : 'Há $byBarcode caixas deste produto contadas pelo '
+                        'código de barras.',
+              style: theme.textTheme.bodyMedium,
+            ),
+            SizedBox(height: context.s(18)),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Sim, é a mesma caixa (não soma)', maxLines: 1),
+            ),
+            SizedBox(height: context.s(10)),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Não, é outra caixa (+1)', maxLines: 1),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({required this.label, this.color});
+
+  final String label;
+
+  /// Cor do texto e do contorno (ex.: aviso); null = discreto.
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
@@ -4249,8 +4505,12 @@ class _MetaPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: context.palette.surfaceMuted,
         borderRadius: BorderRadius.circular(999),
+        border: color == null ? null : Border.all(color: color!, width: 1),
       ),
-      child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color),
+      ),
     );
   }
 }
