@@ -2,6 +2,17 @@
 
 ## Unreleased - Web/PWA
 
+- The box's own "CNP" barcode (7 digits) read within 4 s of counting a box
+  without CNP is the same box: not counted, no extra product.
+
+- Shorter texts in the CNP, quantity and same-box questions, the missing
+  CNP list, the product page and the tutorial.
+
+- The quantity question shows the product's CNP (or "Sem CNP"), and the
+  inventory list shows "CNP …" next to the lot.
+- A hand-written CNP can be corrected or deleted by tapping it on the
+  product page (CNPs read from the Portuguese DataMatrix stay as they are).
+
 - A DataMatrix without a serial number (e.g. medical devices) cannot tell
   identical boxes apart: it now asks "Quantas caixas?" like a barcode, and
   reading it again shows the sum instead of counting another box.

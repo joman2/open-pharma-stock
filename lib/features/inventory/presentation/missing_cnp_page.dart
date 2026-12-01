@@ -317,7 +317,7 @@ class _MissingCnpPageState extends State<MissingCnpPage> {
         labelText: 'CNP',
         hintText: '7 dígitos',
         isDense: compact,
-        helperText: compact ? null : 'Enter guarda e passa ao seguinte',
+        helperText: compact ? null : 'Enter: seguinte',
       ),
       onSubmitted: (_) {
         if (CnpLinks.isValidCnp(_field.text)) {
@@ -457,7 +457,7 @@ class _MissingCnpPageState extends State<MissingCnpPage> {
         if (missing > 0) ...[
           SizedBox(height: context.s(6)),
           Text(
-            'Os que o Sifarma não conhece: procure pela caixa, pelo nome.',
+            'Procure-os pelo nome no Sifarma.',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium,
           ),
@@ -548,8 +548,7 @@ class MissingCnpList extends StatelessWidget {
           ),
           SizedBox(height: context.s(2)),
           Text(
-            'Sem CNP não entram no ficheiro do Sifarma. Leia o código com o '
-            'leitor do Sifarma e escreva o CNP.',
+            'Não entram no ficheiro do Sifarma.',
             style: theme.textTheme.bodySmall,
           ),
           SizedBox(height: context.s(10)),

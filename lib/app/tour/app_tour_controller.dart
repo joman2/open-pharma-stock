@@ -310,8 +310,8 @@ class AppTourController extends ValueNotifier<AppTourState> {
       page: AppTourPage.inventory,
       title: 'Produtos',
       description:
-          'Toque num produto para ver as leituras e o código da caixa. '
-          '"Sem CNP" não entra no Sifarma: escreva-o no fim da lista.',
+          'Toque num produto para ver o código e as leituras. "Sem CNP": '
+          'escreva-o no fim da lista.',
       targetId: AppTourTargetId.inventoryProductsList,
       enterActionId: AppTourActionId.showProductsTab,
     ),
@@ -371,8 +371,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       page: AppTourPage.inventory,
       title: 'Código de barras',
       description:
-          'Escreva quantas caixas são. Se já tiver contado, vê a conta: '
-          'já contadas + juntar = ficam.',
+          'Escreva quantas caixas. Na repetição: contadas + juntar = ficam.',
       enterActionId: AppTourActionId.openScanner,
     ),
     AppTourStep(
@@ -380,8 +379,8 @@ class AppTourController extends ValueNotifier<AppTourState> {
       page: AppTourPage.inventory,
       title: 'DataMatrix',
       description:
-          'O quadrado conta sozinho, caixa a caixa. Com os dois códigos à '
-          'vista, a caixa conta só uma vez.',
+          'Conta sozinho, caixa a caixa. Com os dois códigos à vista, '
+          'conta 1.',
       enterActionId: AppTourActionId.openScanner,
     ),
     AppTourStep(
@@ -507,9 +506,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       id: 'product_detail.code',
       page: AppTourPage.productDetail,
       title: 'Código da caixa',
-      description:
-          'Refeito a partir da leitura. O leitor do Sifarma lê-o no ecrã '
-          'e mostra o CNP.',
+      description: 'Leia-o no Sifarma para ver o CNP.',
     ),
     AppTourStep(
       id: 'product_detail.links',

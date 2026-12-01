@@ -74,15 +74,15 @@ void main() {
     );
     await tester.tap(find.text('abrir'));
     await tester.pumpAndSettle();
-    expect(find.text('Este código não é o CNP'), findsOneWidget);
-    expect(find.textContaining('7613035318809'), findsOneWidget);
+    expect(find.text('Falta o CNP'), findsOneWidget);
+    expect(find.text('O código de barras não é o CNP.'), findsOneWidget);
     expect(find.text('Ler da foto'), findsNothing);
 
     await tester.enterText(find.byKey(const Key('cnp-field')), '74795');
     await tester.pump();
     await tester.tap(find.text('Guardar CNP'));
     await tester.pumpAndSettle();
-    expect(find.text('Este código não é o CNP'), findsOneWidget);
+    expect(find.text('Falta o CNP'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('cnp-field')), '7479535');
     await tester.pump();

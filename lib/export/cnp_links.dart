@@ -45,4 +45,11 @@ class CnpLinks {
     next[productCode] = cnp;
     await _preferences.setString(storageKey, jsonEncode(next));
   }
+
+  /// Esquece o CNP escrito para este código (ex.: estava errado).
+  Future<void> unlink(String productCode) async {
+    final next = Map<String, String>.from(all);
+    if (next.remove(productCode) == null) return;
+    await _preferences.setString(storageKey, jsonEncode(next));
+  }
 }

@@ -10,7 +10,6 @@ import 'package:flutter/services.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/ui/motion.dart';
 import '../../../export/cnp_links.dart';
-import '../../../export/inventory_exporter.dart';
 import '../../../l10n/localized_text.dart';
 
 /// Devolve o CNP escrito (7 dígitos) ou null se a pessoa escolheu "Agora não".
@@ -82,9 +81,6 @@ class _CnpSheetState extends State<CnpSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final barcode =
-        InventoryExporter.gtinForDisplay(widget.productCode) ??
-        widget.productCode;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -106,22 +102,17 @@ class _CnpSheetState extends State<CnpSheet> {
               style: theme.textTheme.bodyMedium,
             ),
             SizedBox(height: context.s(6)),
-            Text('Este código não é o CNP', style: theme.textTheme.titleLarge),
+            Text('Falta o CNP', style: theme.textTheme.titleLarge),
             SizedBox(height: context.s(6)),
             Text(
               widget.foreignCountry != null
-                  ? (widget.foreignCountry == 'outro país'
-                        ? 'O DataMatrix é de outro país e não traz o CNP '
-                              'português.'
-                        : 'O DataMatrix é de ${widget.foreignCountry} e não '
-                              'traz o CNP português.')
-                  : 'O código de barras $barcode é do fabricante.',
+                  ? 'DataMatrix de ${widget.foreignCountry}: sem CNP.'
+                  : 'O código de barras não é o CNP.',
               style: theme.textTheme.bodyMedium,
             ),
             SizedBox(height: context.s(4)),
             Text(
-              'Procure na caixa o «CNP» (7 dígitos, às vezes num '
-              'autocolante) e escreva-o. Só se pede uma vez.',
+              'Escreva o CNP da caixa (7 dígitos).',
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),

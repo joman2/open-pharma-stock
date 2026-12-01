@@ -350,6 +350,72 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
         : null;
   }
 
+  /// CNP escrito à mão (guardado no telemóvel), não lido do DataMatrix.
+  bool get _cnpIsManual {
+    final hasDataMatrixCnp = _events.any(
+      (event) => !event.isDeleted && cnpFromGs1(event.raw) != null,
+    );
+    return !hasDataMatrixCnp &&
+        widget.cnpLinks?.cnpFor(widget.item.productCode) != null;
+  }
+
+  Future<void> _editCnp() async {
+    final links = widget.cnpLinks;
+    final current = links?.cnpFor(widget.item.productCode);
+    if (links == null || current == null) return;
+    final choice = await showAppBottomSheet<String>(
+      context: context,
+      backgroundColor: Theme.of(context).cardColor,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            context.s(20),
+            context.s(8),
+            context.s(20),
+            context.s(20),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'CNP $current',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              SizedBox(height: context.s(4)),
+              SizedBox(height: context.s(12)),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
+                onPressed: () => Navigator.of(context).pop('edit'),
+                icon: const Icon(Icons.edit_rounded),
+                label: const Text('Corrigir CNP'),
+              ),
+              SizedBox(height: context.s(10)),
+              OutlinedButton.icon(
+                key: const Key('product-cnp-delete'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                onPressed: () => Navigator.of(context).pop('delete'),
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: const Text('Apagar CNP'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'edit') {
+      await _writeCnp();
+    } else if (choice == 'delete') {
+      await links.unlink(widget.item.productCode);
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(const SnackBar(content: Text('CNP apagado')));
+    }
+  }
+
   Future<void> _writeCnp() async {
     final links = widget.cnpLinks;
     if (links == null) return;
@@ -512,7 +578,14 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             if (cnp != null)
-                              _CodeChip(label: 'CNP', value: cnp)
+                              _CodeChip(
+                                key: const Key('product-cnp-chip'),
+                                label: 'CNP',
+                                value: cnp,
+                                // Só o CNP escrito à mão se pode mudar; o do
+                                // DataMatrix português (714) é da caixa.
+                                onTap: _cnpIsManual ? _editCnp : null,
+                              )
                             else if (widget.cnpLinks != null)
                               ActionChip(
                                 avatar: const Icon(Icons.warning_amber_rounded),
@@ -556,8 +629,7 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                             ),
                             SizedBox(height: context.s(2)),
                             Text(
-                              'Refeito a partir da leitura. O leitor do '
-                              'Sifarma consegue lê-lo no ecrã.',
+                              'Leia no Sifarma para ver o CNP.',
                               style: theme.textTheme.bodySmall,
                             ),
                             SizedBox(height: context.s(10)),
@@ -1047,15 +1119,23 @@ String _readSummary(ScanEvent event) {
 }
 
 class _CodeChip extends StatelessWidget {
-  const _CodeChip({required this.label, required this.value});
+  const _CodeChip({
+    super.key,
+    required this.label,
+    required this.value,
+    this.onTap,
+  });
 
   final String label;
   final String value;
 
+  /// Toque para mudar (com um lápis ao lado); null = só mostra.
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Container(
+    final chip = Container(
       padding: EdgeInsets.symmetric(
         horizontal: context.s(12),
         vertical: context.s(7),
@@ -1080,8 +1160,18 @@ class _CodeChip extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+          if (onTap != null) ...[
+            SizedBox(width: context.s(6)),
+            Icon(Icons.edit_rounded, size: 16, color: AppPalette.textSecondary),
+          ],
         ],
       ),
+    );
+    if (onTap == null) return chip;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: chip,
     );
   }
 }

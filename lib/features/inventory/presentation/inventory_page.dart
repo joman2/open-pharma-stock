@@ -169,6 +169,24 @@ class _InventoryPageState extends State<InventoryPage>
   static bool _hasSerial(String raw) =>
       (Gs1Parser().parse(raw).serialNumber ?? '').isNotEmpty;
 
+  /// Caixas sem CNP vistas há pouco (por código de produto). O código de
+  /// barras "CNP" (7 dígitos) lido logo a seguir é dessa mesma caixa.
+  final Map<String, DateTime> _noCnpSeenAt = {};
+  static const Duration _cnpBarcodeWindow = Duration(seconds: 4);
+
+  bool _productHasCnp(String productCode) =>
+      widget.exporter.cnpLinks?.cnpFor(productCode) != null ||
+      widget.exporter.cnpByProductFrom(_events)[productCode] != null;
+
+  bool _noCnpBoxSeenRecently() {
+    final now = DateTime.now();
+    return _noCnpSeenAt.entries.any(
+      (entry) =>
+          now.difference(entry.value) <= _cnpBarcodeWindow &&
+          !_productHasCnp(entry.key),
+    );
+  }
+
   bool _dataMatrixSeenRecently(String productCode) {
     final seen = _dataMatrixSeenAt[productCode];
     return seen != null && DateTime.now().difference(seen) <= _sameBoxWindow;
@@ -1526,11 +1544,7 @@ class _InventoryPageState extends State<InventoryPage>
             children: [
               Text(
                 canWrite
-                    ? (count == 1
-                          ? 'Este produto não entra no ficheiro do Sifarma '
-                                'sem o CNP.'
-                          : 'Estes produtos não entram no ficheiro do '
-                                'Sifarma sem o CNP.')
+                    ? 'Sem CNP não entram no ficheiro.'
                     : 'Não têm o código de ${profile.codeDigits} dígitos '
                           '(o NN da caixa). Normalmente são caixas lidas só '
                           'pelo código de barras.',
@@ -1668,6 +1682,9 @@ class _InventoryPageState extends State<InventoryPage>
       final normalized = normalizeScan(detection.raw);
       if (normalized.codeType == CodeType.gtin) {
         _dataMatrixSeenAt[normalized.productCode] = now;
+        if (cnpFromGs1(detection.raw) == null) {
+          _noCnpSeenAt[normalized.productCode] = now;
+        }
       }
     }
     final ready = _tracker.update(detections, now);
@@ -1846,6 +1863,9 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
     }
+    if (!_productHasCnp(event.productCode)) {
+      _noCnpSeenAt[event.productCode] = DateTime.now();
+    }
     final total = _quantityFor(event.productCode, event.codeType);
     _tracker.setStatus(
       [track],
@@ -1879,6 +1899,15 @@ class _InventoryPageState extends State<InventoryPage>
         );
       }
     }
+    if (_sevenDigits.hasMatch(raw) &&
+        CnpLinks.isValidCnp(raw) &&
+        normalized.codeType != CodeType.gtin &&
+        _noCnpBoxSeenRecently()) {
+      // Código "CNP" de uma caixa sem CNP acabada de ler (DataMatrix ou
+      // EAN): é a mesma caixa. Não conta nem cria outro produto.
+      _markSameBox(tracks, 'mesma caixa');
+      return;
+    }
     if (!isGs1DataMatrixRaw(raw) &&
         _dataMatrixSeenRecently(normalized.productCode)) {
       // Código de barras e DataMatrix (ou o "CNP") da mesma caixa: já
@@ -1890,6 +1919,11 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted) {
       return;
     }
+    if ((normalized.codeType == CodeType.gtin ||
+            normalized.codeType == CodeType.ean) &&
+        !_productHasCnp(normalized.productCode)) {
+      _noCnpSeenAt[normalized.productCode] = DateTime.now();
+    }
     final existing = _quantityFor(normalized.productCode, normalized.codeType);
     var additions = tracks.length;
     // Código de barras não distingue caixas iguais: pergunta-se sempre
@@ -1900,12 +1934,16 @@ class _InventoryPageState extends State<InventoryPage>
       _isRegistering = true;
       int? toAdd;
       try {
+        final cnp =
+            widget.exporter.cnpByProductFrom(_events)[normalized.productCode] ??
+            widget.exporter.cnpLinks?.cnpFor(normalized.productCode) ??
+            (CnpLinks.isValidCnp(normalized.productCode)
+                ? normalized.productCode
+                : null);
         toAdd = await _askBarcodeQuantity(
           name: _askNameFor(normalized.productCode, normalized.codeType),
-          note: isGs1DataMatrixRaw(raw)
-              ? 'Este DataMatrix não tem número de série: não distingue '
-                    'caixas iguais.'
-              : null,
+          cnp: cnp,
+          note: isGs1DataMatrixRaw(raw) ? 'DataMatrix sem n.º de série.' : null,
           code: raw,
           alreadyCounted: existing,
           inView: tracks.length,
@@ -1960,6 +1998,12 @@ class _InventoryPageState extends State<InventoryPage>
     unawaited(_saveSnapshotFor(raw, events.first));
     if (isGs1DataMatrixRaw(raw)) unawaited(_learnCnp(events));
     _applyAcceptedScans(events);
+    // O prazo do código "CNP" desta caixa conta a partir de agora (depois
+    // da pergunta da quantidade).
+    if (!_sevenDigits.hasMatch(raw) &&
+        !_productHasCnp(events.first.productCode)) {
+      _noCnpSeenAt[events.first.productCode] = DateTime.now();
+    }
     final total = existing + events.length;
     _tracker.setStatus(
       tracks,
@@ -2154,6 +2198,7 @@ class _InventoryPageState extends State<InventoryPage>
 
   Future<int?> _askBarcodeQuantity({
     required String name,
+    String? cnp,
     String? note,
     required String code,
     required int alreadyCounted,
@@ -2166,6 +2211,7 @@ class _InventoryPageState extends State<InventoryPage>
       isScrollControlled: true,
       builder: (context) => _BarcodeQuantitySheet(
         name: name,
+        cnp: cnp,
         note: note,
         code: code,
         alreadyCounted: alreadyCounted,
@@ -2358,6 +2404,7 @@ class _InventoryPageState extends State<InventoryPage>
         statsByCode,
         first: index == 0,
         missingCnp: missing.contains(items[index].productCode),
+        cnp: cnpByCode[items[index].productCode],
       ),
     );
     final links = widget.exporter.cnpLinks;
@@ -2394,6 +2441,7 @@ class _InventoryPageState extends State<InventoryPage>
     Map<String, _EventSummary> statsByCode, {
     required bool first,
     bool missingCnp = false,
+    String? cnp,
   }) {
     final fresh =
         DateTime.now().difference(item.lastScanAt) < const Duration(seconds: 2);
@@ -2410,6 +2458,7 @@ class _InventoryPageState extends State<InventoryPage>
               summary: statsByCode[item.productCode],
               resolution: _resolutionForCode(item.productCode, item.codeType),
               missingCnp: missingCnp,
+              cnp: cnp,
               onTap: () async {
                 if (_scannerOpen) {
                   await _closeScanner();
@@ -3506,7 +3555,11 @@ class _ProductCard extends StatelessWidget {
     required this.resolution,
     required this.onTap,
     this.missingCnp = false,
+    this.cnp,
   });
+
+  /// CNP do produto, mostrado como o lote.
+  final String? cnp;
 
   final InventoryItem item;
   final _EventSummary? summary;
@@ -3572,6 +3625,7 @@ class _ProductCard extends StatelessWidget {
                             'quantity': item.qty,
                           }),
                         ),
+                        if (cnp != null) _MetaPill(label: 'CNP $cnp'),
                         if (summary?.lot != null && summary!.lot!.isNotEmpty)
                           _MetaPill(
                             label: context.trFormat(r'Lote $lot', {
@@ -4238,6 +4292,7 @@ enum ExportOutcome { downloaded, shared, cancelled }
 class _BarcodeQuantitySheet extends StatefulWidget {
   const _BarcodeQuantitySheet({
     required this.name,
+    this.cnp,
     this.note,
     required this.code,
     required this.alreadyCounted,
@@ -4248,6 +4303,9 @@ class _BarcodeQuantitySheet extends StatefulWidget {
 
   /// Explicação curta por baixo do nome (ex.: DataMatrix sem série).
   final String? note;
+
+  /// CNP já conhecido deste produto (null = ainda falta).
+  final String? cnp;
   final String code;
   final int alreadyCounted;
   final int inView;
@@ -4343,15 +4401,22 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium,
               ),
+              SizedBox(height: context.s(2)),
+              Text(
+                widget.cnp != null ? 'CNP ${widget.cnp}' : 'Sem CNP',
+                key: const ValueKey('barcode-quantity-cnp'),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: widget.cnp != null ? null : palette.warningText,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
               if (widget.note != null) ...[
                 SizedBox(height: context.s(4)),
                 Text(widget.note!, style: theme.textTheme.bodySmall),
               ],
               SizedBox(height: context.s(12)),
               Text(
-                isRepeat
-                    ? 'Este produto já tem ${_boxes(base)}.\nQuantas junta?'
-                    : 'Quantas caixas deste produto?',
+                isRepeat ? 'Quantas junta?' : 'Quantas caixas?',
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -4537,7 +4602,7 @@ class _SameBoxSheet extends StatelessWidget {
             Text(name, style: theme.textTheme.titleMedium),
             SizedBox(height: context.s(6)),
             Text(
-              'Esta caixa já foi contada pelo código de barras?',
+              'Já contou esta caixa pelo código de barras?',
               style: theme.textTheme.titleLarge?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -4545,22 +4610,21 @@ class _SameBoxSheet extends StatelessWidget {
             SizedBox(height: context.s(6)),
             Text(
               byBarcode == 1
-                  ? 'Há 1 caixa deste produto contada pelo código de barras.'
-                  : 'Há $byBarcode caixas deste produto contadas pelo '
-                        'código de barras.',
+                  ? '1 caixa contada pelo código de barras.'
+                  : '$byBarcode caixas contadas pelo código de barras.',
               style: theme.textTheme.bodyMedium,
             ),
             SizedBox(height: context.s(18)),
             OutlinedButton(
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Sim, é a mesma caixa (não soma)', maxLines: 1),
+              child: const Text('Sim, é a mesma', maxLines: 1),
             ),
             SizedBox(height: context.s(10)),
             OutlinedButton(
               style: OutlinedButton.styleFrom(minimumSize: const Size(0, 56)),
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Não, é outra caixa (+1)', maxLines: 1),
+              child: const Text('Não, é outra (+1)', maxLines: 1),
             ),
           ],
         ),
