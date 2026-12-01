@@ -2,6 +2,10 @@
 
 ## Unreleased - Web/PWA
 
+- A DataMatrix without a serial number (e.g. medical devices) cannot tell
+  identical boxes apart: it now asks "Quantas caixas?" like a barcode, and
+  reading it again shows the sum instead of counting another box.
+
 - Foreign DataMatrix: the GS1 national codes 710-719 are recognised (710
   Germany, 711 France, 712 Spain, 713 Brazil, 715 USA, 716 Italy, 717 Costa
   Rica; 714 is the Portuguese CNP). The CNP question says which country the

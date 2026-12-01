@@ -19,6 +19,7 @@ import '../../../app/tour/app_tour_scope.dart';
 import '../../../app/tour/app_tour_state.dart';
 import '../../../app/tour/app_tour_targets.dart';
 import '../../../app/tour/tour_help_button.dart';
+import '../../../core/gs1/gs1_parser.dart';
 import '../../../core/gs1/scan_normalizer.dart';
 import '../../../core/sound/sound_player.dart';
 import '../../../export/cnp_links.dart';
@@ -163,6 +164,10 @@ class _InventoryPageState extends State<InventoryPage>
   static const Duration _sameBoxWindow = Duration(seconds: 3);
 
   static final RegExp _sevenDigits = RegExp(r'^\d{7}$');
+
+  /// DataMatrix com número de série (AI 21): cada caixa é única.
+  static bool _hasSerial(String raw) =>
+      (Gs1Parser().parse(raw).serialNumber ?? '').isNotEmpty;
 
   bool _dataMatrixSeenRecently(String productCode) {
     final seen = _dataMatrixSeenAt[productCode];
@@ -1682,9 +1687,12 @@ class _InventoryPageState extends State<InventoryPage>
       }
     }
     for (final track in ready) {
-      if (track.isDataMatrix) {
+      if (track.isDataMatrix && _hasSerial(track.raw)) {
         _enqueueScanJob(() => _registerDataMatrix(track));
       } else {
+        // Código de barras, ou DataMatrix sem número de série (ex.:
+        // dispositivos médicos): não distingue caixas iguais, por isso
+        // pergunta quantas são, como no código de barras.
         _pendingLinear.add(track);
         _linearSettleTimer ??= Timer(_linearSettleDelay, _flushPendingLinear);
       }
@@ -1871,7 +1879,8 @@ class _InventoryPageState extends State<InventoryPage>
         );
       }
     }
-    if (_dataMatrixSeenRecently(normalized.productCode)) {
+    if (!isGs1DataMatrixRaw(raw) &&
+        _dataMatrixSeenRecently(normalized.productCode)) {
       // Código de barras e DataMatrix (ou o "CNP") da mesma caixa: já
       // contou. Não soma nem pergunta.
       _markSameBox(tracks, 'mesma caixa');
@@ -1893,6 +1902,10 @@ class _InventoryPageState extends State<InventoryPage>
       try {
         toAdd = await _askBarcodeQuantity(
           name: _askNameFor(normalized.productCode, normalized.codeType),
+          note: isGs1DataMatrixRaw(raw)
+              ? 'Este DataMatrix não tem número de série: não distingue '
+                    'caixas iguais.'
+              : null,
           code: raw,
           alreadyCounted: existing,
           inView: tracks.length,
@@ -1945,6 +1958,7 @@ class _InventoryPageState extends State<InventoryPage>
       return;
     }
     unawaited(_saveSnapshotFor(raw, events.first));
+    if (isGs1DataMatrixRaw(raw)) unawaited(_learnCnp(events));
     _applyAcceptedScans(events);
     final total = existing + events.length;
     _tracker.setStatus(
@@ -2140,6 +2154,7 @@ class _InventoryPageState extends State<InventoryPage>
 
   Future<int?> _askBarcodeQuantity({
     required String name,
+    String? note,
     required String code,
     required int alreadyCounted,
     required int inView,
@@ -2151,6 +2166,7 @@ class _InventoryPageState extends State<InventoryPage>
       isScrollControlled: true,
       builder: (context) => _BarcodeQuantitySheet(
         name: name,
+        note: note,
         code: code,
         alreadyCounted: alreadyCounted,
         inView: inView,
@@ -4222,12 +4238,16 @@ enum ExportOutcome { downloaded, shared, cancelled }
 class _BarcodeQuantitySheet extends StatefulWidget {
   const _BarcodeQuantitySheet({
     required this.name,
+    this.note,
     required this.code,
     required this.alreadyCounted,
     required this.inView,
   });
 
   final String name;
+
+  /// Explicação curta por baixo do nome (ex.: DataMatrix sem série).
+  final String? note;
   final String code;
   final int alreadyCounted;
   final int inView;
@@ -4323,6 +4343,10 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium,
               ),
+              if (widget.note != null) ...[
+                SizedBox(height: context.s(4)),
+                Text(widget.note!, style: theme.textTheme.bodySmall),
+              ],
               SizedBox(height: context.s(12)),
               Text(
                 isRepeat
