@@ -55,7 +55,86 @@ void main() {
     expect(products.last.barcode, '3662042014604');
   });
 
-  testWidgets('writing a CNP saves it and moves on; skipped ones come back', (
+  testWidgets(
+    'one by one: Enter saves and moves on, back corrects, end exports',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      final links = CnpLinks(await SharedPreferences.getInstance());
+      final products = MissingCnpProduct.fromEvents(
+        productCodes: ['03662042009693', '03662042014604'],
+        events: [
+          event('03662042009693', dataMatrix, DateTime(2026, 11, 30, 17)),
+          event('03662042014604', '3662042014604', DateTime(2026, 11, 30, 18)),
+        ],
+        quantities: const {},
+        nameOf: (_) => null,
+      );
+      MissingCnpExit? exit;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                exit = await showMissingCnpPage(
+                  context,
+                  products: products,
+                  links: links,
+                  canExport: true,
+                );
+              },
+              child: const Text('abrir'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+      expect(find.text('Faltam 2 CNP'), findsOneWidget);
+      expect(find.text('1 de 2'), findsOneWidget);
+      // DataMatrix por omissão, com o código de barras à escolha.
+      expect(find.byKey(const Key('read-code-datamatrix')), findsOneWidget);
+      await tester.tap(find.text('Código de barras'));
+      await tester.pump();
+      expect(find.byKey(const Key('read-code-barcode')), findsOneWidget);
+
+      // Enter com 7 dígitos guarda e passa ao seguinte.
+      await tester.enterText(
+        find.byKey(const Key('missing-cnp-field')),
+        '1111111',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(links.cnpFor('03662042009693'), '1111111');
+      expect(find.text('2 de 2'), findsOneWidget);
+      // Só código de barras: sem escolha.
+      expect(find.byKey(const Key('read-code-kind')), findsNothing);
+
+      // Anterior: mostra o que se escreveu e deixa corrigir.
+      await tester.tap(find.text('Anterior'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('já tem CNP'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('missing-cnp-field')),
+        '2222222',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      expect(links.cnpFor('03662042009693'), '2222222');
+
+      // Saltar o último: no fim, exportar sem ele.
+      await tester.tap(find.text('Saltar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Falta 1 CNP'), findsWidgets);
+      await tester.tap(find.byKey(const Key('missing-cnp-export')));
+      await tester.pumpAndSettle();
+      expect(exit, MissingCnpExit.export);
+    },
+  );
+
+  testWidgets('all view lists every missing product with its field', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(375, 812);
@@ -77,37 +156,20 @@ void main() {
         home: MissingCnpPage(products: products, links: links),
       ),
     );
-    expect(find.text('Faltam 2 CNP'), findsOneWidget);
-    expect(find.byKey(const Key('read-code-datamatrix')), findsOneWidget);
-    // Com DataMatrix também se pode ver o código de barras.
-    await tester.tap(find.text('Código de barras'));
-    await tester.pump();
-    expect(find.byKey(const Key('read-code-barcode')), findsOneWidget);
-
-    await tester.tap(find.textContaining('Saltar'));
+    await tester.tap(find.text('Todos'));
     await tester.pumpAndSettle();
-    // Só código de barras: abre logo nele, sem escolha.
-    expect(find.byKey(const Key('read-code-barcode')), findsOneWidget);
-    expect(find.byKey(const Key('read-code-kind')), findsNothing);
+    expect(
+      find.byKey(const Key('missing-cnp-field-03662042009693')),
+      findsOneWidget,
+    );
     await tester.enterText(
-      find.byKey(const Key('missing-cnp-field')),
-      '5440987',
+      find.byKey(const Key('missing-cnp-field-03662042009693')),
+      '3333333',
     );
     await tester.pump();
-    await tester.tap(find.text('Guardar e seguinte'));
+    await tester.tap(find.text('Guardar').first);
     await tester.pumpAndSettle();
-    expect(links.cnpFor('03662042014604'), '5440987');
-
-    // O saltado volta, agora como "procure pela caixa".
+    expect(links.cnpFor('03662042009693'), '3333333');
     expect(find.text('Falta 1 CNP'), findsOneWidget);
-    expect(find.textContaining('não conheceu'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const Key('missing-cnp-field')),
-      '7654321',
-    );
-    await tester.pump();
-    await tester.tap(find.text('Guardar'));
-    await tester.pumpAndSettle();
-    expect(find.text('Já não falta nenhum CNP'), findsOneWidget);
   });
 }

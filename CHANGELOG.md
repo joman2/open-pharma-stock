@@ -2,6 +2,12 @@
 
 ## Unreleased - Web/PWA
 
+- Export warning "Faltam N CNP" with "Escrever os CNP", "Exportar sem
+  eles" and "Cancelar". The CNP screen opens one by one (Enter saves and
+  moves on, Anterior to correct, Saltar) with a "Um a um | Todos" switch,
+  and ends with "Exportar" right there.
+- Tutorial: barcode quantity, DataMatrix, "Sem CNP" and the box code steps.
+
 - One box, two codes: a barcode seen with the DataMatrix of the same
   product counts once (by the DataMatrix). A DataMatrix read after boxes
   were counted by barcode asks "Esta caixa já foi contada pelo código de

@@ -1478,55 +1478,79 @@ class _InventoryPageState extends State<InventoryPage>
     final canWrite = links != null && (onlyCnp || profile.codeDigits == 7);
     final result = await showDialog<_SkippedChoice>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          count == 1
-              ? '1 produto fica de fora'
-              : '$count produtos ficam de fora',
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              canWrite
-                  ? 'Não têm o CNP (7 dígitos). O código de barras destas '
-                        'caixas é do fabricante, não é o CNP.'
-                  : 'Não têm o código de ${profile.codeDigits} dígitos '
-                        '(o NN da caixa). Normalmente são caixas lidas só '
-                        'pelo código de barras.',
-            ),
-            const SizedBox(height: 12),
-            for (final name in names) Text('• $name'),
-            if (count > names.length) Text('• e mais ${count - names.length}'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(_SkippedChoice.cancel),
-            child: const Text('Cancelar'),
+      builder: (context) {
+        final theme = Theme.of(context);
+        Widget button(
+          String label,
+          _SkippedChoice choice, {
+          bool main = false,
+        }) {
+          void onPressed() => Navigator.of(context).pop(choice);
+          final style = (main
+              ? FilledButton.styleFrom
+              : OutlinedButton.styleFrom)(minimumSize: const Size(0, 50));
+          return Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: main
+                ? FilledButton(
+                    style: style,
+                    onPressed: onPressed,
+                    child: Text(label),
+                  )
+                : OutlinedButton(
+                    style: style,
+                    onPressed: onPressed,
+                    child: Text(label),
+                  ),
+          );
+        }
+
+        return AlertDialog(
+          title: Text(
+            canWrite
+                ? (count == 1 ? 'Falta 1 CNP' : 'Faltam $count CNP')
+                : (count == 1
+                      ? '1 produto fica de fora'
+                      : '$count produtos ficam de fora'),
           ),
-          if (canWrite) ...[
-            TextButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(_SkippedChoice.saveAnyway),
-              child: const Text('Deixar de fora'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-              onPressed: () =>
-                  Navigator.of(context).pop(_SkippedChoice.writeCnp),
-              child: const Text('Escrever CNP'),
-            ),
-          ] else
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-              onPressed: () =>
-                  Navigator.of(context).pop(_SkippedChoice.saveAnyway),
-              child: const Text('Guardar na mesma'),
-            ),
-        ],
-      ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                canWrite
+                    ? (count == 1
+                          ? 'Este produto não entra no ficheiro do Sifarma '
+                                'sem o CNP.'
+                          : 'Estes produtos não entram no ficheiro do '
+                                'Sifarma sem o CNP.')
+                    : 'Não têm o código de ${profile.codeDigits} dígitos '
+                          '(o NN da caixa). Normalmente são caixas lidas só '
+                          'pelo código de barras.',
+              ),
+              const SizedBox(height: 10),
+              for (final name in names.take(3))
+                Text('• $name', style: theme.textTheme.bodySmall),
+              if (count > 3)
+                Text('• e mais ${count - 3}', style: theme.textTheme.bodySmall),
+              const SizedBox(height: 8),
+              if (canWrite) ...[
+                button('Escrever os CNP', _SkippedChoice.writeCnp, main: true),
+                button(
+                  count == 1 ? 'Exportar sem ele' : 'Exportar sem eles',
+                  _SkippedChoice.saveAnyway,
+                ),
+              ] else
+                button(
+                  'Guardar na mesma',
+                  _SkippedChoice.saveAnyway,
+                  main: true,
+                ),
+              button('Cancelar', _SkippedChoice.cancel),
+            ],
+          ),
+        );
+      },
     );
     switch (result) {
       case _SkippedChoice.saveAnyway:
@@ -1546,10 +1570,15 @@ class _InventoryPageState extends State<InventoryPage>
             return name.startsWith('EAN ') ? null : name;
           },
         );
-        await showMissingCnpPage(context, products: products, links: links);
-        if (!mounted) return false;
-        // Volta a verificar: se já não falta nenhum, guarda logo.
-        return _confirmSkippedProducts(profile, onlyCnp: onlyCnp);
+        final exit = await showMissingCnpPage(
+          context,
+          products: products,
+          links: links,
+          canExport: true,
+        );
+        // "Exportar" no fim do ecrã: segue (os que faltarem ficam de fora,
+        // como o botão diz). Voltar atrás não exporta.
+        return mounted && exit == MissingCnpExit.export;
       case _SkippedChoice.cancel:
       case null:
         return false;

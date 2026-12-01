@@ -87,28 +87,47 @@ class MissingCnpProduct {
   }
 }
 
-/// Devolve quantos CNP foram escritos.
-Future<int?> showMissingCnpPage(
+/// Como se saiu do ecrã "Faltam CNP".
+enum MissingCnpExit {
+  /// Voltar atrás sem exportar.
+  back,
+
+  /// Exportar já (com os que ficaram sem CNP de fora, se houver).
+  export,
+}
+
+Future<MissingCnpExit?> showMissingCnpPage(
   BuildContext context, {
   required List<MissingCnpProduct> products,
   required CnpLinks links,
+  bool canExport = false,
 }) {
-  return Navigator.of(context).push<int>(
+  return Navigator.of(context).push<MissingCnpExit>(
     MaterialPageRoute(
-      builder: (_) => MissingCnpPage(products: products, links: links),
+      builder: (_) => MissingCnpPage(
+        products: products,
+        links: links,
+        canExport: canExport,
+      ),
     ),
   );
 }
+
+enum _View { oneByOne, all }
 
 class MissingCnpPage extends StatefulWidget {
   const MissingCnpPage({
     super.key,
     required this.products,
     required this.links,
+    this.canExport = false,
   });
 
   final List<MissingCnpProduct> products;
   final CnpLinks links;
+
+  /// Aberto a partir da exportação: no fim mostra "Exportar".
+  final bool canExport;
 
   @override
   State<MissingCnpPage> createState() => _MissingCnpPageState();
@@ -117,16 +136,27 @@ class MissingCnpPage extends StatefulWidget {
 class _MissingCnpPageState extends State<MissingCnpPage> {
   final _field = TextEditingController();
   final _focus = FocusNode();
-  late final List<MissingCnpProduct> _queue = [...widget.products];
-  final _skipped = <MissingCnpProduct>[];
-  int _written = 0;
+  _View _view = _View.oneByOne;
+  int _index = 0;
 
-  MissingCnpProduct? get _current => _queue.isEmpty ? null : _queue.first;
+  /// Depois do último produto: resumo (e "Exportar").
+  bool get _atEnd => _index >= widget.products.length;
+
+  MissingCnpProduct? get _current => _atEnd ? null : widget.products[_index];
+
+  String? _cnpOf(MissingCnpProduct product) =>
+      widget.links.cnpFor(product.productCode);
+
+  List<MissingCnpProduct> get _stillMissing => [
+    for (final product in widget.products)
+      if (_cnpOf(product) == null) product,
+  ];
 
   @override
   void initState() {
     super.initState();
     _field.addListener(() => setState(() {}));
+    _showIndex(0);
   }
 
   @override
@@ -136,202 +166,308 @@ class _MissingCnpPageState extends State<MissingCnpPage> {
     super.dispose();
   }
 
-  void _next() {
-    setState(() {
-      _queue.removeAt(0);
-      _field.clear();
-      // Fim da volta: os saltados voltam ao fim, para a gaveta.
-      if (_queue.isEmpty && _skipped.isNotEmpty) {
-        _queue.addAll(_skipped);
-        _skipped.clear();
-        _round += 1;
-      }
-    });
+  /// Mostra o produto [index] com o CNP que já tiver (para corrigir).
+  void _showIndex(int index) {
+    _index = index.clamp(0, widget.products.length);
+    final current = _current;
+    _field.text = current == null ? '' : (_cnpOf(current) ?? '');
+    _field.selection = TextSelection.collapsed(offset: _field.text.length);
+    if (current != null) {
+      // Teclado sempre aberto: ler, escrever, Enter.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _view == _View.oneByOne) _focus.requestFocus();
+      });
+    }
   }
 
-  int _round = 1;
-
-  Future<void> _save() async {
+  Future<void> _saveAndNext() async {
     final current = _current;
     if (current == null || !CnpLinks.isValidCnp(_field.text)) return;
     await widget.links.link(current.productCode, _field.text);
-    _written += 1;
-    _next();
+    if (!mounted) return;
+    setState(() => _showIndex(_index + 1));
   }
 
-  void _skip() {
-    final current = _current;
-    if (current == null) return;
-    _skipped.add(current);
-    _next();
+  void _skip() => setState(() => _showIndex(_index + 1));
+
+  void _previous() {
+    if (_index == 0) return;
+    setState(() => _showIndex(_index - 1));
   }
 
-  void _finish() {
+  void _exit(MissingCnpExit result) {
     FocusManager.instance.primaryFocus?.unfocus();
-    Navigator.of(context).pop(_written);
+    Navigator.of(context).pop(result);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final current = _current;
-    final left = _queue.length + _skipped.length;
+    final missing = _stillMissing.length;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _finish();
+        if (!didPop) _exit(MissingCnpExit.back);
       },
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
             tooltip: 'Voltar',
             icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: _finish,
+            onPressed: () => _exit(MissingCnpExit.back),
           ),
           title: Text(
-            current == null
+            missing == 0
                 ? 'CNP completos'
-                : left == 1
+                : missing == 1
                 ? 'Falta 1 CNP'
-                : 'Faltam $left CNP',
+                : 'Faltam $missing CNP',
           ),
         ),
         body: SafeArea(
-          child: current == null
-              ? _done(theme)
-              : ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    context.s(20),
-                    context.s(4),
-                    context.s(20),
-                    context.s(24),
-                  ),
-                  children: [
-                    if (_round > 1)
-                      Padding(
-                        padding: EdgeInsets.only(bottom: context.s(10)),
-                        child: Text(
-                          'Estes o Sifarma não conheceu: leia a caixa e '
-                          'procure-a pelo nome.',
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                      ),
-                    Text(
-                      current.name ?? 'Produto sem nome',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    SizedBox(height: context.s(4)),
-                    Text(
-                      [
-                        current.quantity == 1
-                            ? '1 caixa'
-                            : '${current.quantity} caixas',
-                        if (current.lot != null && current.lot!.isNotEmpty)
-                          'Lote ${current.lot}',
-                        if (current.expiry != null)
-                          'Val. ${_month(current.expiry!)}',
-                      ].join(' · '),
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    SizedBox(height: context.s(14)),
-                    ReadCodeCard(
-                      key: ValueKey(current.productCode),
-                      productCode: current.productCode,
-                      dataMatrixRaw: current.dataMatrixRaw,
-                    ),
-                    SizedBox(height: context.s(10)),
-                    Text(
-                      'Leia este código com o leitor do Sifarma e escreva o '
-                      'CNP que aparecer.',
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    SizedBox(height: context.s(12)),
-                    TextField(
-                      key: const Key('missing-cnp-field'),
-                      controller: _field,
-                      focusNode: _focus,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(7),
-                      ],
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        letterSpacing: 2,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'CNP',
-                        hintText: '7 dígitos',
-                      ),
-                      onSubmitted: (_) => _save(),
-                    ),
-                    SizedBox(height: context.s(14)),
-                    Pressable(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 56),
-                        ),
-                        onPressed: CnpLinks.isValidCnp(_field.text)
-                            ? _save
-                            : null,
-                        icon: const Icon(Icons.check_rounded),
-                        label: Text(
-                          left > 1 ? 'Guardar e seguinte' : 'Guardar',
-                          maxLines: 1,
-                        ),
-                      ),
-                    ),
-                    SizedBox(height: context.s(8)),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 52),
-                      ),
-                      onPressed: left > 1 ? _skip : _finish,
-                      icon: Icon(
-                        left > 1
-                            ? Icons.skip_next_rounded
-                            : Icons.close_rounded,
-                      ),
-                      label: Text(
-                        left > 1 ? 'O Sifarma não conhece · Saltar' : 'Sair',
-                        maxLines: 1,
-                      ),
-                    ),
-                  ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  context.s(20),
+                  context.s(4),
+                  context.s(20),
+                  context.s(8),
                 ),
+                child: SegmentedButton<_View>(
+                  key: const Key('missing-cnp-view'),
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(
+                      value: _View.oneByOne,
+                      label: Text('Um a um'),
+                    ),
+                    ButtonSegment(value: _View.all, label: Text('Todos')),
+                  ],
+                  selected: {_view},
+                  onSelectionChanged: (value) => setState(() {
+                    _view = value.first;
+                    if (_view == _View.oneByOne) {
+                      _showIndex(_index);
+                    } else {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                    }
+                  }),
+                ),
+              ),
+              Expanded(
+                child: _view == _View.all
+                    ? _allView(theme)
+                    : _atEnd
+                    ? _endView(theme, missing)
+                    : _oneView(theme, _current!),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _done(ThemeData theme) {
-    return Padding(
+  Widget _allView(ThemeData theme) {
+    final missing = _stillMissing;
+    if (missing.isEmpty) return _endView(theme, 0);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        context.s(20),
+        0,
+        context.s(20),
+        context.s(24),
+      ),
+      children: [
+        MissingCnpList(
+          products: missing,
+          links: widget.links,
+          onSaved: () => setState(() {}),
+          showHeader: false,
+        ),
+        if (widget.canExport) ...[
+          SizedBox(height: context.s(8)),
+          _exportButton(missing.length),
+        ],
+      ],
+    );
+  }
+
+  Widget _oneView(ThemeData theme, MissingCnpProduct current) {
+    final saved = _cnpOf(current);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        context.s(20),
+        0,
+        context.s(20),
+        context.s(24),
+      ),
+      children: [
+        Text(
+          '${_index + 1} de ${widget.products.length}'
+          '${saved != null ? ' · já tem CNP' : ''}',
+          style: theme.textTheme.labelLarge,
+        ),
+        SizedBox(height: context.s(4)),
+        Text(
+          current.name ?? 'Produto sem nome',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        SizedBox(height: context.s(2)),
+        Text(
+          [
+            current.quantity == 1 ? '1 caixa' : '${current.quantity} caixas',
+            if (current.lot != null && current.lot!.isNotEmpty)
+              'Lote ${current.lot}',
+            if (current.expiry != null) 'Val. ${_month(current.expiry!)}',
+          ].join(' · '),
+          style: theme.textTheme.bodyMedium,
+        ),
+        SizedBox(height: context.s(12)),
+        ReadCodeCard(
+          key: ValueKey(current.productCode),
+          productCode: current.productCode,
+          dataMatrixRaw: current.dataMatrixRaw,
+        ),
+        SizedBox(height: context.s(10)),
+        TextField(
+          key: const Key('missing-cnp-field'),
+          controller: _field,
+          focusNode: _focus,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.next,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(7),
+          ],
+          style: theme.textTheme.headlineSmall?.copyWith(letterSpacing: 2),
+          decoration: const InputDecoration(
+            labelText: 'CNP',
+            hintText: '7 dígitos',
+            helperText: 'Enter guarda e passa ao seguinte',
+          ),
+          onSubmitted: (_) {
+            if (CnpLinks.isValidCnp(_field.text)) {
+              _saveAndNext();
+            } else {
+              _focus.requestFocus();
+            }
+          },
+        ),
+        SizedBox(height: context.s(12)),
+        Pressable(
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+            onPressed: CnpLinks.isValidCnp(_field.text) ? _saveAndNext : null,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('Guardar e seguinte', maxLines: 1),
+          ),
+        ),
+        SizedBox(height: context.s(8)),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                onPressed: _index > 0 ? _previous : null,
+                icon: const Icon(Icons.chevron_left_rounded),
+                label: const Text('Anterior', maxLines: 1),
+              ),
+            ),
+            SizedBox(width: context.s(10)),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                onPressed: _skip,
+                icon: const Icon(Icons.chevron_right_rounded),
+                label: const Text('Saltar', maxLines: 1),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _endView(ThemeData theme, int missing) {
+    return ListView(
       padding: EdgeInsets.all(context.s(24)),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Icon(
-            Icons.check_circle_rounded,
-            size: 64,
-            color: theme.colorScheme.primary,
-          ),
-          SizedBox(height: context.s(12)),
+      children: [
+        Icon(
+          missing == 0
+              ? Icons.check_circle_rounded
+              : Icons.info_outline_rounded,
+          size: 56,
+          color: missing == 0
+              ? theme.colorScheme.primary
+              : context.palette.warningText,
+        ),
+        SizedBox(height: context.s(12)),
+        Text(
+          missing == 0
+              ? 'Já não falta nenhum CNP'
+              : missing == 1
+              ? 'Falta 1 CNP'
+              : 'Faltam $missing CNP',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleLarge,
+        ),
+        if (missing > 0) ...[
+          SizedBox(height: context.s(6)),
           Text(
-            'Já não falta nenhum CNP',
+            'Os que o Sifarma não conhece: procure pela caixa, pelo nome.',
             textAlign: TextAlign.center,
-            style: theme.textTheme.titleLarge,
+            style: theme.textTheme.bodyMedium,
           ),
-          SizedBox(height: context.s(20)),
+        ],
+        SizedBox(height: context.s(20)),
+        if (widget.canExport) _exportButton(missing),
+        if (missing > 0) ...[
+          SizedBox(height: context.s(10)),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+            onPressed: () => setState(() {
+              final first = widget.products.indexWhere(
+                (p) => _cnpOf(p) == null,
+              );
+              _showIndex(first < 0 ? 0 : first);
+            }),
+            child: const Text('Rever os que faltam'),
+          ),
+        ],
+        if (!widget.canExport) ...[
+          SizedBox(height: context.s(10)),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-            onPressed: _finish,
+            onPressed: () => _exit(MissingCnpExit.back),
             child: const Text('Voltar'),
           ),
         ],
+      ],
+    );
+  }
+
+  Widget _exportButton(int missing) {
+    return Pressable(
+      child: FilledButton.icon(
+        key: const Key('missing-cnp-export'),
+        style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+        onPressed: () => _exit(MissingCnpExit.export),
+        icon: const Icon(Icons.ios_share_rounded),
+        label: Text(
+          missing == 0
+              ? 'Exportar'
+              : missing == 1
+              ? 'Exportar sem o que falta'
+              : 'Exportar sem os $missing que faltam',
+          maxLines: 1,
+        ),
       ),
     );
   }
@@ -349,11 +485,15 @@ class MissingCnpList extends StatelessWidget {
     required this.products,
     required this.links,
     required this.onSaved,
+    this.showHeader = true,
   });
 
   final List<MissingCnpProduct> products;
   final CnpLinks links;
   final VoidCallback onSaved;
+
+  /// Título e explicação por cima (no fim da lista do inventário).
+  final bool showHeader;
 
   @override
   Widget build(BuildContext context) {
@@ -362,20 +502,22 @@ class MissingCnpList extends StatelessWidget {
       key: const Key('missing-cnp-list'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(height: context.s(18)),
-        Text(
-          products.length == 1
-              ? 'Falta 1 CNP'
-              : 'Faltam ${products.length} CNP',
-          style: theme.textTheme.titleMedium,
-        ),
-        SizedBox(height: context.s(2)),
-        Text(
-          'Sem CNP não entram no ficheiro do Sifarma. Leia o código com o '
-          'leitor do Sifarma e escreva o CNP.',
-          style: theme.textTheme.bodySmall,
-        ),
-        SizedBox(height: context.s(10)),
+        if (showHeader) ...[
+          SizedBox(height: context.s(18)),
+          Text(
+            products.length == 1
+                ? 'Falta 1 CNP'
+                : 'Faltam ${products.length} CNP',
+            style: theme.textTheme.titleMedium,
+          ),
+          SizedBox(height: context.s(2)),
+          Text(
+            'Sem CNP não entram no ficheiro do Sifarma. Leia o código com o '
+            'leitor do Sifarma e escreva o CNP.',
+            style: theme.textTheme.bodySmall,
+          ),
+          SizedBox(height: context.s(10)),
+        ],
         for (final product in products)
           _MissingCnpRow(
             key: ValueKey('missing-${product.productCode}'),
