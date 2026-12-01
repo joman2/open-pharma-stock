@@ -344,7 +344,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       page: AppTourPage.inventory,
       title: 'Apontar',
       description:
-          'Aponte ao código da embalagem; a moldura mostra se contou ou se já estava contada.',
+          'Aponte ao código. A moldura mostra se contou. Sem CNP não conta.',
       targetId: AppTourTargetId.inventoryScannerCamera,
       enterActionId: AppTourActionId.openScanner,
       allowBack: false,

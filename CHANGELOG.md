@@ -2,6 +2,11 @@
 
 ## Unreleased - Web/PWA
 
+- No CNP, no count: a box without CNP asks for it before counting; "Não
+  contar" (or closing) skips it; the frame stays neutral and the same box
+  asks again when read again (or after 2 s still in view). Products without
+  a name show their CNP (or EAN) as the title.
+
 - The box's own "CNP" barcode (7 digits) read within 4 s of counting a box
   without CNP is the same box: not counted, no extra product.
 

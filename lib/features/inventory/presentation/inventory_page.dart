@@ -141,8 +141,6 @@ class _InventoryPageState extends State<InventoryPage>
   final Map<String, ({Future<List<int>?> jpeg, String seenWith})>
   _pendingSnapshots = {};
 
-  /// Produtos cujo CNP a pessoa deixou para depois neste inventário.
-  final Set<String> _cnpAskedLater = {};
   Timer? _linearSettleTimer;
   Future<void> _scanJobs = Future.value();
   late final ValueNotifier<_ScannerOverlayViewState> _scannerOverlay;
@@ -822,6 +820,12 @@ class _InventoryPageState extends State<InventoryPage>
         raw: result.raw,
         formatHint: result.format,
       );
+      _isRegistering = false;
+      final hasCnp = await _ensureCnp(normalized, const [], raw: result.raw);
+      _isRegistering = true;
+      if (!hasCnp || !mounted) {
+        return;
+      }
       final isDataMatrix = result.format == 'DATA_MATRIX';
       final existingQuantity = _items
           .where(
@@ -1803,11 +1807,24 @@ class _InventoryPageState extends State<InventoryPage>
   String _askNameFor(String productCode, String codeType) {
     final name = _displayNameFor(productCode, codeType);
     if (name != productCode) return name;
+    final cnp =
+        widget.exporter.cnpLinks?.cnpFor(productCode) ??
+        widget.exporter.cnpByProductFrom(_events)[productCode];
+    if (cnp != null && cnp != productCode) return 'CNP $cnp';
     final ean = InventoryExporter.gtinForDisplay(productCode);
     return ean == null ? productCode : 'EAN $ean';
   }
 
   Future<void> _registerDataMatrix(TrackedCode track) async {
+    // Sem CNP (ex.: DataMatrix estrangeiro) pergunta-o antes de contar.
+    final product = await widget.repository.resolveProduct(
+      sessionId: widget.session.id,
+      raw: track.raw,
+      formatHint: track.format,
+    );
+    if (!mounted || !await _ensureCnp(product, [track], raw: track.raw)) {
+      return;
+    }
     final outcome = await widget.repository.registerScan(
       sessionId: widget.session.id,
       raw: track.raw,
@@ -1848,20 +1865,6 @@ class _InventoryPageState extends State<InventoryPage>
     await _resolveSameBoxAsBarcode(event, track);
     if (!mounted) {
       return;
-    }
-    // DataMatrix sem NN (ex.: caixas estrangeiras): já está contada, mas o
-    // Sifarma precisa do CNP. Pede-o uma vez, como no código de barras.
-    if (cnpFromGs1(track.raw) == null) {
-      await _askCnpIfMissing(
-        NormalizedScan(
-          productCode: event.productCode,
-          codeType: event.codeType,
-        ),
-        [track],
-      );
-      if (!mounted) {
-        return;
-      }
     }
     if (!_productHasCnp(event.productCode)) {
       _noCnpSeenAt[event.productCode] = DateTime.now();
@@ -1915,8 +1918,7 @@ class _InventoryPageState extends State<InventoryPage>
       _markSameBox(tracks, 'mesma caixa');
       return;
     }
-    await _askCnpIfMissing(normalized, tracks);
-    if (!mounted) {
+    if (!await _ensureCnp(normalized, tracks, raw: raw)) {
       return;
     }
     if ((normalized.codeType == CodeType.gtin ||
@@ -2063,31 +2065,27 @@ class _InventoryPageState extends State<InventoryPage>
     }
   }
 
-  /// Código de barras do fabricante (EAN) sem CNP conhecido: avisa que não é
-  /// o CNP e pede-o uma vez. "Agora não" só volta a perguntar na exportação.
-  Future<void> _askCnpIfMissing(
+  /// Sem CNP o produto não conta (não entraria no ficheiro do Sifarma).
+  /// Se faltar, pergunta-o logo; "Não contar" (ou fechar) devolve false.
+  Future<bool> _ensureCnp(
     NormalizedScan product,
-    List<TrackedCode> tracks,
-  ) async {
+    List<TrackedCode> tracks, {
+    String? raw,
+  }) async {
     final links = widget.exporter.cnpLinks;
     final code = product.productCode;
     if (links == null ||
-        (product.codeType != CodeType.gtin &&
-            product.codeType != CodeType.ean) ||
+        CnpLinks.isValidCnp(code) ||
         links.cnpFor(code) != null ||
-        _cnpAskedLater.contains(code)) {
-      return;
-    }
-    final known = await widget.exporter.cnpByProduct(widget.session.id);
-    if (!mounted || known[code] != null) {
-      return;
+        (raw != null && cnpFromGs1(raw) != null) ||
+        _productHasCnp(code)) {
+      return true;
     }
     _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity, badge: 'CNP?');
     _isRegistering = true;
-    final dataMatrix = tracks
-        .where((t) => t.isDataMatrix)
-        .map((t) => t.raw)
-        .firstOrNull;
+    final dataMatrix =
+        tracks.where((t) => t.isDataMatrix).map((t) => t.raw).firstOrNull ??
+        (raw != null && isGs1DataMatrixRaw(raw) ? raw : null);
     String? cnp;
     try {
       cnp = await askCnp(
@@ -2097,19 +2095,31 @@ class _InventoryPageState extends State<InventoryPage>
         foreignCountry: dataMatrix == null
             ? null
             : foreignNhrnCountry(dataMatrix),
+        counting: true,
       );
     } finally {
       _isRegistering = false;
     }
-    if (cnp != null) {
-      // Ler a seguir o código "CNP" desta caixa não conta outra caixa.
-      _dataMatrixSeenAt[code] = DateTime.now();
-    }
+    if (!mounted) return false;
     if (cnp == null) {
-      _cnpAskedLater.add(code);
-      return;
+      _rejectNoCnp(tracks);
+      return false;
     }
     await links.link(code, cnp);
+    // Ler a seguir o código "CNP" desta caixa não conta outra caixa.
+    _dataMatrixSeenAt[code] = DateTime.now();
+    return true;
+  }
+
+  /// "Não contar" na pergunta do CNP: a moldura fica discreta (o aviso já
+  /// estava na pergunta) e o leitor volta a procurar.
+  void _rejectNoCnp(List<TrackedCode> tracks) {
+    _tracker.setStatus(tracks, TrackedCodeStatus.skipped);
+    _setScannerVisualState(
+      ScannerVisualState.searching,
+      title: 'A procurar',
+      feedback: '',
+    );
   }
 
   void _markSameBox(List<TrackedCode> tracks, String badge) {
@@ -2170,7 +2180,7 @@ class _InventoryPageState extends State<InventoryPage>
     required int added,
     required int total,
   }) {
-    final name = _displayNameFor(event.productCode, event.codeType);
+    final name = _askNameFor(event.productCode, event.codeType);
     _setScannerVisualState(
       ScannerVisualState.read,
       title: added > 1 ? '+$added · $name' : name,
@@ -2800,10 +2810,7 @@ class _InventoryPageState extends State<InventoryPage>
                       ? const _LastReadCard.empty(key: ValueKey('empty'))
                       : _LastReadCard(
                           key: ValueKey(last.id),
-                          name: _displayNameFor(
-                            last.productCode,
-                            last.codeType,
-                          ),
+                          name: _askNameFor(last.productCode, last.codeType),
                           total: _quantityFor(last.productCode, last.codeType),
                           onUndo: () => _undoRead(last),
                         ),
@@ -3561,6 +3568,15 @@ class _ProductCard extends StatelessWidget {
   /// CNP do produto, mostrado como o lote.
   final String? cnp;
 
+  String? get _ean => InventoryExporter.gtinForDisplay(item.productCode);
+
+  /// Título de um produto sem nome: o CNP; sem CNP, o EAN da caixa.
+  String get _codeTitle => cnp != null
+      ? 'CNP $cnp'
+      : _ean != null
+      ? 'EAN $_ean'
+      : item.productCode;
+
   final InventoryItem item;
   final _EventSummary? summary;
   final MedicationResolution? resolution;
@@ -3592,7 +3608,7 @@ class _ProductCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     MarqueeText(
-                      metadata?.displayName ?? item.productCode,
+                      metadata?.displayName ?? _codeTitle,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     if (subtitle.isNotEmpty) ...[
@@ -3615,17 +3631,16 @@ class _ProductCard extends StatelessWidget {
                             color: context.palette.warningText,
                           ),
                         _MetaPill(label: _sourceLabel(resolution)),
-                        _MetaPill(
-                          label: item.codeType == CodeType.gtin
-                              ? 'GTIN'
-                              : item.codeType,
-                        ),
+                        // Sem nome, o título já é o CNP: aqui fica o EAN.
+                        if (metadata == null && cnp != null && _ean != null)
+                          _MetaPill(label: 'EAN $_ean'),
                         _MetaPill(
                           label: context.trFormat(r'Qtd $quantity', {
                             'quantity': item.qty,
                           }),
                         ),
-                        if (cnp != null) _MetaPill(label: 'CNP $cnp'),
+                        if (cnp != null && metadata != null)
+                          _MetaPill(label: 'CNP $cnp'),
                         if (summary?.lot != null && summary!.lot!.isNotEmpty)
                           _MetaPill(
                             label: context.trFormat(r'Lote $lot', {

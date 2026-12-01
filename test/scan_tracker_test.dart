@@ -128,4 +128,26 @@ void main() {
     }
     expect(tracker.visibleWithRaw('560'), hasLength(2));
   });
+
+  test('a box skipped (no CNP) is offered again when it comes back', () {
+    final tracker = ScanTracker();
+    final first = tracker.update([dm('A', 10, 10)], at(0));
+    expect(first, hasLength(1));
+    tracker.setStatus(first, TrackedCodeStatus.skipped);
+    // Logo a seguir, ainda à vista: espera um momento.
+    expect(tracker.update([dm('A', 11, 10)], at(80)), isEmpty);
+    // Sai da câmara e volta logo ao mesmo sítio: volta a perguntar.
+    tracker.update([], at(700));
+    final again = tracker.update([dm('A', 11, 10)], at(900));
+    expect(again.map((t) => t.raw), ['A']);
+  });
+
+  test('a skipped box still in view is offered again after a moment', () {
+    final tracker = ScanTracker();
+    final first = tracker.update([dm('B', 10, 10)], at(0));
+    tracker.setStatus(first, TrackedCodeStatus.skipped, now: at(0));
+    expect(tracker.update([dm('B', 10, 10)], at(1000)), isEmpty);
+    final again = tracker.update([dm('B', 10, 10)], at(2100));
+    expect(again.map((t) => t.raw), ['B']);
+  });
 }

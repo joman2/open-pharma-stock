@@ -12,13 +12,15 @@ import '../../../app/ui/motion.dart';
 import '../../../export/cnp_links.dart';
 import '../../../l10n/localized_text.dart';
 
-/// Devolve o CNP escrito (7 dígitos) ou null se a pessoa escolheu "Agora não".
+/// Devolve o CNP escrito (7 dígitos), ou null se a pessoa desistir. Na
+/// contagem ([counting]) desistir é "Não contar": sem CNP não conta.
 Future<String?> askCnp(
   BuildContext context, {
   required String name,
   required String productCode,
   String? progress,
   String? foreignCountry,
+  bool counting = false,
 }) {
   return showAppBottomSheet<String>(
     context: context,
@@ -29,6 +31,7 @@ Future<String?> askCnp(
       productCode: productCode,
       progress: progress,
       foreignCountry: foreignCountry,
+      counting: counting,
     ),
   );
 }
@@ -40,7 +43,11 @@ class CnpSheet extends StatefulWidget {
     required this.productCode,
     this.progress,
     this.foreignCountry,
+    this.counting = false,
   });
+
+  /// Pedido na contagem: sem CNP a caixa não conta.
+  final bool counting;
 
   final String name;
   final String productCode;
@@ -112,7 +119,9 @@ class _CnpSheetState extends State<CnpSheet> {
             ),
             SizedBox(height: context.s(4)),
             Text(
-              'Escreva o CNP da caixa (7 dígitos).',
+              widget.counting
+                  ? 'Escreva o CNP da caixa (7 dígitos). Sem CNP não conta.'
+                  : 'Escreva o CNP da caixa (7 dígitos).',
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -152,7 +161,10 @@ class _CnpSheetState extends State<CnpSheet> {
             TextButton(
               style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
               onPressed: _close,
-              child: const Text('Agora não', maxLines: 1),
+              child: Text(
+                widget.counting ? 'Não contar' : 'Cancelar',
+                maxLines: 1,
+              ),
             ),
           ],
         ),

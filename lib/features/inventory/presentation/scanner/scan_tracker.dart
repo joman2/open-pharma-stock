@@ -20,6 +20,10 @@ enum TrackedCodeStatus {
 
   /// Lido mas não deu registo válido.
   rejected,
+
+  /// A pessoa escolheu não contar (ex.: sem CNP). Moldura discreta, sem
+  /// texto: o aviso já foi dado na pergunta.
+  skipped,
 }
 
 /// Um código detetado numa imagem, já em coordenadas do ecrã.
@@ -91,6 +95,9 @@ class ScanTracker extends ChangeNotifier {
   final Duration lostAfter;
   final Duration rememberFor;
 
+  /// Depois de "Não contar", quanto tempo até voltar a perguntar.
+  static const Duration skipCooldown = Duration(seconds: 2);
+
   final List<TrackedCode> _tracks = [];
   final List<TrackedCode> _ghosts = [];
   int _nextId = 1;
@@ -136,7 +143,12 @@ class ScanTracker extends ChangeNotifier {
         lastSeenAt: now,
       );
       final ghost = _closest(
-        _ghosts.where((g) => g.raw == detection.raw),
+        // Um código que a pessoa decidiu não contar volta a perguntar
+        // quando sai da câmara e reaparece (pode mudar de ideias).
+        _ghosts.where(
+          (g) =>
+              g.raw == detection.raw && g.status != TrackedCodeStatus.skipped,
+        ),
         center,
         quadSize(quad),
         reach: 2.5,
@@ -163,6 +175,17 @@ class ScanTracker extends ChangeNotifier {
     }
     _ghosts.removeWhere((g) => now.difference(g.lastSeenAt) > rememberFor);
 
+    // "Não contar": passado um momento, a mesma caixa ainda à vista volta
+    // ao fluxo normal (pergunta outra vez).
+    for (final track in _tracks) {
+      if (track.status == TrackedCodeStatus.skipped &&
+          now.difference(track.statusChangedAt) >= skipCooldown) {
+        track
+          ..handled = false
+          ..status = TrackedCodeStatus.reading
+          ..badge = null;
+      }
+    }
     final ready = _tracks.where((t) => t.isStable && !t.handled).toList();
     for (final track in ready) {
       track.handled = true;

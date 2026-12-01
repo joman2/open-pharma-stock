@@ -140,6 +140,7 @@ Color scanStatusColor(TrackedCodeStatus status) => switch (status) {
   TrackedCodeStatus.counted => const Color(0xFF5CE1A8),
   TrackedCodeStatus.alreadyCounted => const Color(0xFF8BD7FF),
   TrackedCodeStatus.rejected => const Color(0xFFFF8A80),
+  TrackedCodeStatus.skipped => const Color(0x99FFFFFF),
 };
 
 String _statusLabel(TrackedCodeStatus status) => switch (status) {
@@ -148,6 +149,7 @@ String _statusLabel(TrackedCodeStatus status) => switch (status) {
   TrackedCodeStatus.counted => 'Contada',
   TrackedCodeStatus.alreadyCounted => 'Já contada',
   TrackedCodeStatus.rejected => 'Não reconhecido',
+  TrackedCodeStatus.skipped => '',
 };
 
 class _AnimatedCode {
@@ -224,7 +226,7 @@ class _ScanOverlayPainter extends CustomPainter {
       TrackedCodeStatus.alreadyCounted => '↺ ',
       TrackedCodeStatus.rejected => '✕ ',
       TrackedCodeStatus.needsQuantity => '? ',
-      TrackedCodeStatus.reading => '',
+      TrackedCodeStatus.reading || TrackedCodeStatus.skipped => '',
     };
     final painter = TextPainter(
       text: TextSpan(
@@ -326,11 +328,14 @@ String scanTrackLabel(TrackedCode track) {
     TrackedCodeStatus.alreadyCounted => '↺ ',
     TrackedCodeStatus.rejected => '✕ ',
     TrackedCodeStatus.needsQuantity => '? ',
-    TrackedCodeStatus.reading => '',
+    TrackedCodeStatus.reading || TrackedCodeStatus.skipped => '',
   };
   final badge = track.badge;
+  if (track.status == TrackedCodeStatus.skipped) return '';
   // À espera de uma resposta: a etiqueta diz qual ("Quantas?" ou "CNP?").
-  if (track.status == TrackedCodeStatus.needsQuantity && badge != null) {
+  if ((track.status == TrackedCodeStatus.needsQuantity ||
+          track.status == TrackedCodeStatus.rejected) &&
+      badge != null) {
     return '$icon$badge';
   }
   return '$icon${_statusLabel(track.status)}${badge == null ? '' : ' · $badge'}';
