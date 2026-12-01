@@ -621,21 +621,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: _SettingsBlock(
                     children: [
                       _OptionRow(
-                        icon: Icons.pin_outlined,
-                        title: 'Perguntar quantidade',
-                        subtitle: 'Nos códigos de barras',
-                        trailing: _SelectionPill(
-                          _barcodeQuantityPromptLabel(
-                            settings.barcodeQuantityPrompt,
-                          ),
-                        ),
-                        onTap: () => _showBarcodeQuantityPromptSheet(
-                          context,
-                          controller,
-                          settings,
-                        ),
-                      ),
-                      _OptionRow(
                         icon: Icons.timer_outlined,
                         title: 'Intervalo entre leituras iguais',
                         trailing: _SelectionPill(
@@ -886,35 +871,6 @@ class _SettingsPageState extends State<SettingsPage> {
     _pwaStatusTimer?.cancel();
     super.dispose();
   }
-
-  Future<void> _showBarcodeQuantityPromptSheet(
-    BuildContext context,
-    AppSettingsController controller,
-    AppSettingsState settings,
-  ) async {
-    final selected = await showAppBottomSheet<BarcodeQuantityPrompt>(
-      context: context,
-      backgroundColor: Theme.of(context).cardColor,
-      builder: (context) => _OptionsSheet<BarcodeQuantityPrompt>(
-        title: 'Perguntar quantidade',
-        value: settings.barcodeQuantityPrompt,
-        options: [
-          for (final mode in BarcodeQuantityPrompt.values)
-            _SheetOption(value: mode, label: _barcodeQuantityPromptLabel(mode)),
-        ],
-      ),
-    );
-    if (selected != null) {
-      await controller.setBarcodeQuantityPrompt(selected);
-    }
-  }
-
-  String _barcodeQuantityPromptLabel(BarcodeQuantityPrompt mode) =>
-      switch (mode) {
-        BarcodeQuantityPrompt.always => 'Sempre',
-        BarcodeQuantityPrompt.fromSecond => 'Só ao repetir',
-        BarcodeQuantityPrompt.never => 'Nunca',
-      };
 
   Future<void> _showSifarmaSheet(
     BuildContext context,

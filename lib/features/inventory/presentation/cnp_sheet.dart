@@ -58,6 +58,12 @@ class _CnpSheetState extends State<CnpSheet> {
     _controller.addListener(() => setState(() {}));
   }
 
+  /// Fecha o teclado antes da gaveta, para não ficar o espaço dele.
+  void _close([String? cnp]) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(cnp);
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -117,16 +123,14 @@ class _CnpSheetState extends State<CnpSheet> {
                 hintText: '7 dígitos',
               ),
               onSubmitted: (_) {
-                if (_valid) Navigator.of(context).pop(_controller.text);
+                if (_valid) _close(_controller.text);
               },
             ),
             SizedBox(height: context.s(16)),
             Pressable(
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-                onPressed: _valid
-                    ? () => Navigator.of(context).pop(_controller.text)
-                    : null,
+                onPressed: _valid ? () => _close(_controller.text) : null,
                 icon: const Icon(Icons.check_rounded),
                 label: const Text('Guardar CNP', maxLines: 1),
               ),
@@ -134,7 +138,7 @@ class _CnpSheetState extends State<CnpSheet> {
             SizedBox(height: context.s(6)),
             TextButton(
               style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: _close,
               child: const Text('Agora não', maxLines: 1),
             ),
           ],

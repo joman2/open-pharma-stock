@@ -432,8 +432,7 @@ class AppTourController extends ValueNotifier<AppTourState> {
       id: 'settings.reader',
       page: AppTourPage.settings,
       title: 'Leitor',
-      description:
-          'Quando perguntar quantidades, som, vibração, lanterna e fotos das leituras.',
+      description: 'Som, vibração, lanterna e fotos das leituras.',
       targetId: AppTourTargetId.settingsReaderSection,
       allowBack: false,
     ),

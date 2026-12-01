@@ -130,8 +130,16 @@ class InventoryExporter {
   /// O Sifarma identifica o produto pelo CNP (o "NN" de 7 dígitos impresso
   /// na caixa), que vem no DataMatrix como AI(714). Quando a leitura o
   /// trouxe, exporta-se o CNP em vez do GTIN.
-  Future<String> exportFixedWidth(String sessionId, FileProfile profile) async {
-    final rows = await _fixedWidthRows(sessionId);
+  ///
+  /// Com [onlyCnp] (o ficheiro do Sifarma) só entram CNP: um código de barras
+  /// do fabricante (EAN) sem CNP fica sempre de fora, mesmo que caiba no
+  /// número de dígitos, porque o Sifarma não o reconhece como produto.
+  Future<String> exportFixedWidth(
+    String sessionId,
+    FileProfile profile, {
+    bool onlyCnp = false,
+  }) async {
+    final rows = await _fixedWidthRows(sessionId, onlyCnp: onlyCnp);
     return formatFixedWidth(
       rows.map((row) => (code: row.code, quantity: row.quantity)),
       profile,
@@ -142,9 +150,10 @@ class InventoryExporter {
   /// exemplo caixas só com código de barras quando o Sifarma pede o CNP.
   Future<List<String>> fixedWidthSkipped(
     String sessionId,
-    FileProfile profile,
-  ) async {
-    final rows = await _fixedWidthRows(sessionId);
+    FileProfile profile, {
+    bool onlyCnp = false,
+  }) async {
+    final rows = await _fixedWidthRows(sessionId, onlyCnp: onlyCnp);
     return [
       for (final row in rows)
         if (row.quantity > 0 &&
@@ -154,13 +163,15 @@ class InventoryExporter {
   }
 
   Future<List<({String code, String productCode, int quantity})>>
-  _fixedWidthRows(String sessionId) async {
+  _fixedWidthRows(String sessionId, {bool onlyCnp = false}) async {
     final items = await repository.listItems(sessionId);
     final cnpByCode = await cnpByProduct(sessionId);
     return [
       for (final item in items)
         (
-          code: cnpByCode[item.productCode] ?? item.productCode,
+          // Sem CNP no ficheiro do Sifarma: código vazio, fica de fora.
+          code:
+              cnpByCode[item.productCode] ?? (onlyCnp ? '' : item.productCode),
           productCode: item.productCode,
           quantity: item.qty,
         ),

@@ -39,6 +39,8 @@ void main() {
 
     expect(find.text('Produto sem nome'), findsOneWidget);
     expect(find.text('Mais informação'), findsOneWidget);
+    await tester.ensureVisible(find.text('Mais informação'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Mais informação'));
     await tester.pumpAndSettle();
     expect(find.text('Sem informação', skipOffstage: false), findsOneWidget);
@@ -104,6 +106,8 @@ void main() {
 
     expect(find.text('Medicamento CSV'), findsWidgets);
     expect(find.text('Substância CSV'), findsOneWidget);
+    await tester.ensureVisible(find.text('Mais informação'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Mais informação'));
     await tester.pumpAndSettle();
     expect(find.text('CSV'), findsOneWidget);

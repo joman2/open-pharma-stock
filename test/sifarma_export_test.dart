@@ -122,6 +122,15 @@ void main() {
         await exporter.exportFixedWidth(session.id, sifarma13),
         '0000003761988002\r\n5601234567890001\r\n',
       );
+      // No ficheiro do Sifarma só entram CNP, mesmo com 13 dígitos.
+      expect(
+        await exporter.exportFixedWidth(session.id, sifarma13, onlyCnp: true),
+        '0000003761988002\r\n',
+      );
+      expect(
+        await exporter.fixedWidthSkipped(session.id, sifarma13, onlyCnp: true),
+        ['05601234567890'],
+      );
       expect(InventoryExporter.cnpFromRaw(dataMatrix), '3761988');
       expect(InventoryExporter.cnpFromRaw('5601234567890'), isNull);
     },

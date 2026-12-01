@@ -41,6 +41,7 @@ import '../../medication_catalog/domain/models.dart';
 import '../domain/inventory_repository.dart';
 import '../domain/models.dart';
 import 'cnp_sheet.dart';
+import 'missing_cnp_page.dart';
 import 'file_profile_editor.dart';
 import 'product_detail_page.dart';
 
@@ -135,8 +136,8 @@ class _InventoryPageState extends State<InventoryPage>
   final List<TrackedCode> _pendingLinear = [];
 
   /// Fotos tiradas no momento da leitura, à espera do registo (por código).
-  final Map<String, ({List<int>? jpeg, String seenWith})> _pendingSnapshots =
-      {};
+  final Map<String, ({Future<List<int>?> jpeg, String seenWith})>
+  _pendingSnapshots = {};
 
   /// Produtos cujo CNP a pessoa deixou para depois neste inventário.
   final Set<String> _cnpAskedLater = {};
@@ -1376,6 +1377,7 @@ class _InventoryPageState extends State<InventoryPage>
         return widget.exporter.exportFixedWidth(
           widget.session.id,
           _settings?.value.sifarmaProfile ?? FileProfile.sifarma,
+          onlyCnp: true,
         );
     }
   }
@@ -1394,7 +1396,10 @@ class _InventoryPageState extends State<InventoryPage>
         : format == ExportFormat.sifarma
         ? (_settings?.value.sifarmaProfile ?? FileProfile.sifarma)
         : null;
-    if (profile != null && !await _confirmSkippedProducts(profile)) {
+    final onlyCnp =
+        mode != ExportMode.profile && format == ExportFormat.sifarma;
+    if (profile != null &&
+        !await _confirmSkippedProducts(profile, onlyCnp: onlyCnp)) {
       return ExportOutcome.cancelled;
     }
     final content = await _buildExportPreview(format, mode, template);
@@ -1438,15 +1443,19 @@ class _InventoryPageState extends State<InventoryPage>
   /// Avisa (em linguagem simples) dos produtos que não cabem no ficheiro,
   /// ex.: caixas lidas só pelo código de barras, sem o NN de 7 dígitos.
   /// Devolve false se a pessoa preferir não guardar.
-  Future<bool> _confirmSkippedProducts(FileProfile profile) async {
+  Future<bool> _confirmSkippedProducts(
+    FileProfile profile, {
+    bool onlyCnp = false,
+  }) async {
     final skipped = await widget.exporter.fixedWidthSkipped(
       widget.session.id,
       profile,
+      onlyCnp: onlyCnp,
     );
     if (skipped.isEmpty || !mounted) {
       return true;
     }
-    String nameOf(String code) => _displayNameFor(
+    String nameOf(String code) => _askNameFor(
       code,
       _items.where((item) => item.productCode == code).firstOrNull?.codeType ??
           '',
@@ -1454,7 +1463,7 @@ class _InventoryPageState extends State<InventoryPage>
     final names = [for (final code in skipped.take(5)) nameOf(code)];
     final count = skipped.length;
     final links = widget.exporter.cnpLinks;
-    final canWrite = links != null && profile.codeDigits == 7;
+    final canWrite = links != null && (onlyCnp || profile.codeDigits == 7);
     final result = await showDialog<_SkippedChoice>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1489,7 +1498,7 @@ class _InventoryPageState extends State<InventoryPage>
             TextButton(
               onPressed: () =>
                   Navigator.of(context).pop(_SkippedChoice.saveAnyway),
-              child: const Text('Guardar assim'),
+              child: const Text('Deixar de fora'),
             ),
             FilledButton(
               style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
@@ -1512,22 +1521,23 @@ class _InventoryPageState extends State<InventoryPage>
         return true;
       case _SkippedChoice.writeCnp:
         if (!mounted || links == null) return false;
-        var index = 0;
-        for (final code in skipped) {
-          index += 1;
-          if (!mounted) break;
-          final cnp = await askCnp(
-            context,
-            name: nameOf(code),
-            productCode: code,
-            progress: skipped.length > 1 ? '$index de ${skipped.length}' : null,
-          );
-          if (cnp == null || !mounted) break;
-          await links.link(code, cnp);
-        }
+        final events = await widget.repository.listEventsForSession(
+          widget.session.id,
+        );
+        if (!mounted) return false;
+        final products = MissingCnpProduct.fromEvents(
+          productCodes: skipped,
+          events: events,
+          quantities: {for (final item in _items) item.productCode: item.qty},
+          nameOf: (code) {
+            final name = nameOf(code);
+            return name.startsWith('EAN ') ? null : name;
+          },
+        );
+        await showMissingCnpPage(context, products: products, links: links);
         if (!mounted) return false;
         // Volta a verificar: se já não falta nenhum, guarda logo.
-        return _confirmSkippedProducts(profile);
+        return _confirmSkippedProducts(profile, onlyCnp: onlyCnp);
       case _SkippedChoice.cancel:
       case null:
         return false;
@@ -1712,6 +1722,15 @@ class _InventoryPageState extends State<InventoryPage>
       )?.medication?.entry.displayName ??
       productCode;
 
+  /// Nome para as perguntas: sem nome no catálogo, o código como vem na
+  /// caixa ("EAN 5601234567892"), em vez do GTIN-14 guardado.
+  String _askNameFor(String productCode, String codeType) {
+    final name = _displayNameFor(productCode, codeType);
+    if (name != productCode) return name;
+    final ean = InventoryExporter.gtinForDisplay(productCode);
+    return ean == null ? productCode : 'EAN $ean';
+  }
+
   Future<void> _registerDataMatrix(TrackedCode track) async {
     final outcome = await widget.repository.registerScan(
       sessionId: widget.session.id,
@@ -1750,6 +1769,20 @@ class _InventoryPageState extends State<InventoryPage>
     } else {
       _applyAcceptedScans([event]);
     }
+    // DataMatrix sem NN (ex.: caixas estrangeiras): já está contada, mas o
+    // Sifarma precisa do CNP. Pede-o uma vez, como no código de barras.
+    if (cnpFromGs1(track.raw) == null) {
+      await _askCnpIfMissing(
+        NormalizedScan(
+          productCode: event.productCode,
+          codeType: event.codeType,
+        ),
+        [track],
+      );
+      if (!mounted) {
+        return;
+      }
+    }
     final total = _quantityFor(event.productCode, event.codeType);
     _tracker.setStatus(
       [track],
@@ -1776,20 +1809,16 @@ class _InventoryPageState extends State<InventoryPage>
     }
     final existing = _quantityFor(normalized.productCode, normalized.codeType);
     var additions = tracks.length;
-    final mode =
-        _settings?.value.barcodeQuantityPrompt ?? BarcodeQuantityPrompt.always;
-    final ask = switch (mode) {
-      BarcodeQuantityPrompt.always => true,
-      BarcodeQuantityPrompt.fromSecond => existing > 0 || tracks.length > 1,
-      BarcodeQuantityPrompt.never => false,
-    };
+    // Código de barras não distingue caixas iguais: pergunta-se sempre
+    // quantas são (o DataMatrix é que conta sozinho, caixa a caixa).
+    const ask = true;
     if (ask) {
       _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity);
       _isRegistering = true;
       int? toAdd;
       try {
         toAdd = await _askBarcodeQuantity(
-          name: _displayNameFor(normalized.productCode, normalized.codeType),
+          name: _askNameFor(normalized.productCode, normalized.codeType),
           code: raw,
           alreadyCounted: existing,
           inView: tracks.length,
@@ -1862,7 +1891,7 @@ class _InventoryPageState extends State<InventoryPage>
       await widget.repository.saveSnapshot(
         eventId: event.id,
         sessionId: event.sessionId,
-        jpeg: snapshot.jpeg,
+        jpeg: await snapshot.jpeg,
         seenWith: snapshot.seenWith,
       );
     } catch (error) {
@@ -1921,13 +1950,13 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted || known[code] != null) {
       return;
     }
-    _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity);
+    _tracker.setStatus(tracks, TrackedCodeStatus.needsQuantity, badge: 'CNP?');
     _isRegistering = true;
     String? cnp;
     try {
       cnp = await askCnp(
         context,
-        name: _displayNameFor(code, product.codeType),
+        name: _askNameFor(code, product.codeType),
         productCode: code,
       );
     } finally {
@@ -4023,19 +4052,43 @@ class _BarcodeQuantitySheet extends StatefulWidget {
 
 class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
   late int _add = max(1, widget.inView);
+  late final TextEditingController _field = TextEditingController(
+    text: '$_add',
+  );
 
-  String _boxes(int n) => n == 1 ? '1 embalagem' : '$n embalagens';
+  static const _quick = [1, 2, 3, 4, 5, 6, 10, 12];
+
+  String _boxes(int n) => n == 1 ? '1 caixa' : '$n caixas';
+
+  void _set(int value, {bool fromField = false}) {
+    final next = value.clamp(0, 999);
+    setState(() => _add = next);
+    if (!fromField) {
+      _field.text = '$next';
+      _field.selection = TextSelection.collapsed(offset: _field.text.length);
+    }
+  }
+
+  /// Fecha o teclado antes da gaveta, para não ficar o espaço dele.
+  void _close(int value) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = context.palette;
     final base = widget.alreadyCounted;
     final isRepeat = base > 0;
-    final question = isRepeat
-        ? 'Já tem ${_boxes(base)}. Juntar mais?'
-        : widget.inView > 1
-        ? '${widget.inView} caixas iguais. Quantas?'
-        : 'Quantas embalagens?';
+    final valid = _add >= 1;
+    final unusual = _add > 50;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -4044,74 +4097,140 @@ class _BarcodeQuantitySheetState extends State<_BarcodeQuantitySheet> {
           context.s(20),
           context.s(20) + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              widget.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodyMedium,
-            ),
-            SizedBox(height: context.s(6)),
-            Text(question, style: theme.textTheme.titleLarge),
-            SizedBox(height: context.s(18)),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton.filledTonal(
-                  tooltip: 'Menos uma',
-                  iconSize: 32,
-                  onPressed: _add > 1 ? () => setState(() => _add -= 1) : null,
-                  icon: const Icon(Icons.remove_rounded),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                widget.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium,
+              ),
+              SizedBox(height: context.s(12)),
+              Text(
+                isRepeat
+                    ? 'Quantas caixas a mais?'
+                    : 'Quantas caixas deste produto?',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
                 ),
-                SizedBox(
-                  width: context.s(110),
-                  child: Center(
-                    child: AnimatedCount(
-                      '+$_add',
-                      style: theme.textTheme.displayMedium?.copyWith(
+              ),
+              SizedBox(height: context.s(14)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: 'Menos uma',
+                    iconSize: 32,
+                    onPressed: _add > 1 ? () => _set(_add - 1) : null,
+                    icon: const Icon(Icons.remove_rounded),
+                  ),
+                  SizedBox(
+                    width: context.s(120),
+                    child: TextField(
+                      key: const ValueKey('barcode-quantity-field'),
+                      controller: _field,
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(3),
+                      ],
+                      style: theme.textTheme.displaySmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: UnderlineInputBorder(),
+                      ),
+                      onTap: () => _field.selection = TextSelection(
+                        baseOffset: 0,
+                        extentOffset: _field.text.length,
+                      ),
+                      onChanged: (text) =>
+                          _set(int.tryParse(text) ?? 0, fromField: true),
                     ),
                   ),
-                ),
-                IconButton.filledTonal(
-                  tooltip: 'Mais uma',
-                  iconSize: 32,
-                  onPressed: _add < 999
-                      ? () => setState(() => _add += 1)
-                      : null,
-                  icon: const Icon(Icons.add_rounded),
+                  IconButton.filledTonal(
+                    tooltip: 'Mais uma',
+                    iconSize: 32,
+                    onPressed: _add < 999 ? () => _set(_add + 1) : null,
+                    icon: const Icon(Icons.add_rounded),
+                  ),
+                ],
+              ),
+              SizedBox(height: context.s(12)),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: context.s(8),
+                runSpacing: context.s(8),
+                children: [
+                  for (final n in _quick)
+                    ChoiceChip(
+                      label: Text('$n'),
+                      showCheckmark: false,
+                      selected: _add == n,
+                      onSelected: (_) => _set(n),
+                    ),
+                ],
+              ),
+              if (isRepeat) ...[
+                SizedBox(height: context.s(14)),
+                Container(
+                  padding: EdgeInsets.all(context.s(12)),
+                  decoration: BoxDecoration(
+                    color: palette.surfaceMuted,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    'Já contou ${_boxes(base)}.\n'
+                    '$base + $_add = ${base + _add} no total',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium,
+                  ),
                 ),
               ],
-            ),
-            Text(
-              'Fica com ${_boxes(base + _add)}',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.titleMedium,
-            ),
-            SizedBox(height: context.s(20)),
-            Pressable(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
-                onPressed: () => Navigator.of(context).pop(_add),
-                icon: const Icon(Icons.add_circle_outline_rounded),
+              if (unusual) ...[
+                SizedBox(height: context.s(10)),
+                Text(
+                  'São mesmo $_add caixas? Confirme o número.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              SizedBox(height: context.s(18)),
+              Pressable(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+                  onPressed: valid ? () => _close(_add) : null,
+                  icon: const Icon(Icons.check_rounded),
+                  label: Text(
+                    !valid
+                        ? 'Escreva quantas caixas'
+                        : isRepeat
+                        ? 'Juntar ${_boxes(_add)}'
+                        : 'Contar ${_boxes(_add)}',
+                    maxLines: 1,
+                  ),
+                ),
+              ),
+              SizedBox(height: context.s(10)),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
+                onPressed: () => _close(0),
+                icon: Icon(isRepeat ? Icons.undo_rounded : Icons.close_rounded),
                 label: Text(
-                  isRepeat ? 'Juntar $_add' : 'Contar $_add',
+                  isRepeat ? 'Foi engano, não juntar' : 'Não contar',
                   maxLines: 1,
                 ),
               ),
-            ),
-            SizedBox(height: context.s(10)),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 52)),
-              onPressed: () => Navigator.of(context).pop(0),
-              icon: Icon(isRepeat ? Icons.undo_rounded : Icons.close_rounded),
-              label: Text(isRepeat ? 'Foi engano' : 'Cancelar', maxLines: 1),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

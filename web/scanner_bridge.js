@@ -344,19 +344,90 @@
   // Modo de verificação: JPEG pequeno do que se vê no ecrã (a parte visível
   // do vídeo), para saber depois que caixa deu cada leitura. Síncrono e
   // barato: um drawImage reduzido a ~360 px de largura (~15 kB).
-  let snapCanvas = null;
-  global.opsScannerSnapshot = () => {
+  // Teclado no Android: o Flutter só volta a medir o ecrã quando recebe um
+  // "resize". Se o teclado acaba de fechar a meio da animação (ou depois de
+  // a gaveta fechar), fica o espaço vazio onde ele estava. Depois de cada
+  // mudança, mede outra vez quando a animação já acabou; e se o ecrã voltou
+  // ao tamanho todo com um campo ainda focado, tira-lhe o foco.
+  (() => {
+    const vv = global.visualViewport;
+    if (!vv) return;
+    let fullHeight = vv.height;
+    let timers = [];
+    let replaying = false;
+    const replay = () => {
+      replaying = true;
+      try { vv.dispatchEvent(new Event('resize')); } finally { replaying = false; }
+    };
+    global.addEventListener?.('orientationchange', () => { fullHeight = 0; });
+    vv.addEventListener('resize', () => {
+      if (replaying) return;
+      if (vv.height > fullHeight) fullHeight = vv.height;
+      timers.forEach(clearTimeout);
+      timers = [250, 700].map(ms => setTimeout(() => {
+        const el = global.document.activeElement;
+        const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+        const touch = global.matchMedia?.('(pointer: coarse)').matches;
+        if (touch && typing && vv.height >= fullHeight - 60) el.blur();
+        replay();
+      }, ms));
+    });
+  })();
+
+  // Foto da leitura (modo de verificação). No instante da leitura a mão
+  // ainda costuma estar a mexer: tiram-se várias imagens durante ~0,6 s e
+  // fica a mais nítida (maior variação do Laplaciano numa versão pequena
+  // a cinzentos). 800 px no lado maior, ~60 kB.
+  let probeCanvas = null;
+  const sharpness = (source, region) => {
+    const pw = 200, ph = Math.max(1, Math.round(200 * region.h / region.w));
+    probeCanvas ??= global.document.createElement('canvas');
+    probeCanvas.width = pw; probeCanvas.height = ph;
+    const ctx = probeCanvas.getContext('2d', {willReadFrequently: true});
+    ctx.drawImage(source, region.x, region.y, region.w, region.h, 0, 0, pw, ph);
+    const px = ctx.getImageData(0, 0, pw, ph).data;
+    const g = new Float32Array(pw * ph);
+    for (let i = 0; i < g.length; i++) g[i] = px[i * 4] * 0.3 + px[i * 4 + 1] * 0.59 + px[i * 4 + 2] * 0.11;
+    let sum = 0, sum2 = 0, n = 0;
+    for (let y = 1; y < ph - 1; y++) {
+      for (let x = 1; x < pw - 1; x++) {
+        const i = y * pw + x;
+        const lap = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - pw] - g[i + pw];
+        sum += lap; sum2 += lap * lap; n++;
+      }
+    }
+    return n ? sum2 / n - (sum / n) ** 2 : 0;
+  };
+  global.opsScannerSnapshot = async () => {
     const video = lastVideo;
     if (!video || !states.get(video)?.active || !video.videoWidth) return '';
     try {
       const w = video.videoWidth, h = video.videoHeight;
       const region = visibleRegion(w, h, video.clientWidth || w, video.clientHeight || h);
-      const scale = Math.min(1, 360 / region.w);
-      snapCanvas ??= global.document.createElement('canvas');
-      snapCanvas.width = Math.round(region.w * scale);
-      snapCanvas.height = Math.round(region.h * scale);
-      snapCanvas.getContext('2d').drawImage(video, region.x, region.y, region.w, region.h, 0, 0, snapCanvas.width, snapCanvas.height);
-      return snapCanvas.toDataURL('image/jpeg', 0.6);
+      const scale = Math.min(1, 800 / Math.max(region.w, region.h));
+      const outW = Math.round(region.w * scale), outH = Math.round(region.h * scale);
+      let best = null, bestScore = -1;
+      for (let i = 0; i < 6; i++) {
+        if (i > 0) await new Promise(resolve => setTimeout(resolve, 110));
+        if (!states.get(video)?.active) break;
+        const score = sharpness(video, region);
+        if (score > bestScore) {
+          bestScore = score;
+          best ??= global.document.createElement('canvas');
+          best.width = outW; best.height = outH;
+          best.getContext('2d').drawImage(video, region.x, region.y, region.w, region.h, 0, 0, outW, outH);
+        }
+      }
+      if (!best) return '';
+      // toBlob comprime fora da linha principal: o ecrã não engasga.
+      const blob = await new Promise(resolve => best.toBlob(resolve, 'image/jpeg', 0.82));
+      if (!blob) return '';
+      return await new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      });
     } catch (_) {
       return '';
     }

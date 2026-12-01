@@ -329,6 +329,10 @@ String scanTrackLabel(TrackedCode track) {
     TrackedCodeStatus.reading => '',
   };
   final badge = track.badge;
+  // À espera de uma resposta: a etiqueta diz qual ("Quantas?" ou "CNP?").
+  if (track.status == TrackedCodeStatus.needsQuantity && badge != null) {
+    return '$icon$badge';
+  }
   return '$icon${_statusLabel(track.status)}${badge == null ? '' : ' · $badge'}';
 }
 

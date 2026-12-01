@@ -22,6 +22,7 @@ import '../../medication_catalog/photo/box_photo_fields.dart';
 import '../domain/inventory_repository.dart';
 import '../domain/models.dart';
 import 'cnp_sheet.dart';
+import 'read_code_card.dart';
 
 class ProductDetailPage extends StatefulWidget {
   const ProductDetailPage({
@@ -540,6 +541,39 @@ class _ProductDetailPageState extends State<ProductDetailPage> {
                   if (!hasName) ...[
                     SizedBox(height: context.s(16)),
                     identifyActions,
+                  ],
+                  if (firstActiveEvent != null) ...[
+                    SizedBox(height: context.s(12)),
+                    Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(context.s(14)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Código da caixa',
+                              style: theme.textTheme.titleMedium,
+                            ),
+                            SizedBox(height: context.s(2)),
+                            Text(
+                              'Refeito a partir da leitura. O leitor do '
+                              'Sifarma consegue lê-lo no ecrã.',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            SizedBox(height: context.s(10)),
+                            ReadCodeCard(
+                              key: const Key('product-read-code'),
+                              productCode: widget.item.productCode,
+                              dataMatrixRaw: latestDataMatrixRaw(
+                                _events
+                                    .where((event) => !event.isDeleted)
+                                    .map((event) => event.raw),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                   SizedBox(height: context.s(12)),
                   TourTargetAnchor(
@@ -1203,6 +1237,11 @@ class _ReadDetailsSheet extends StatelessWidget {
                   color: AppPalette.textSecondary,
                 ),
               ),
+            SizedBox(height: context.s(16)),
+            ReadCodeCard(
+              productCode: event.productCode,
+              dataMatrixRaw: isGs1DataMatrixRaw(event.raw) ? event.raw : null,
+            ),
             SizedBox(height: context.s(16)),
             _FieldLine(label: 'Leitura', value: _readSummary(event)),
             if (snapshot != null && snapshot!.seenWith.isNotEmpty)

@@ -6,5 +6,5 @@ import 'snapshot_source_stub.dart'
     if (dart.library.js_interop) 'snapshot_source_web.dart'
     as impl;
 
-/// JPEG da imagem atual da câmara, ou null se não houver.
-List<int>? takeScannerSnapshot() => impl.takeScannerSnapshot();
+/// JPEG da imagem mais nítida da câmara no próximo meio segundo, ou null.
+Future<List<int>?> takeScannerSnapshot() => impl.takeScannerSnapshot();

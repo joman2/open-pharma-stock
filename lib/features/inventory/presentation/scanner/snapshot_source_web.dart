@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'dart:js_interop';
 
 @JS('opsScannerSnapshot')
-external JSString? _snapshot();
+external JSPromise<JSString?> _snapshot();
 
-List<int>? takeScannerSnapshot() {
+Future<List<int>?> takeScannerSnapshot() async {
   try {
-    final dataUrl = _snapshot()?.toDart ?? '';
+    final dataUrl = (await _snapshot().toDart)?.toDart ?? '';
     final comma = dataUrl.indexOf(',');
     if (!dataUrl.startsWith('data:image/jpeg') || comma < 0) return null;
     return base64Decode(dataUrl.substring(comma + 1));

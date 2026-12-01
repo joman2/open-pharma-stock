@@ -2,6 +2,28 @@
 
 ## Unreleased - Web/PWA
 
+- "Faltam CNP": from the export warning, one product at a time with its box
+  code redrawn from the read data (DataMatrix with the same content, or the
+  EAN barcode) for the Sifarma counter reader, plus lot, expiry and count.
+  Type the CNP and go to the next; skipped ones come back at the end, to
+  look up from the box.
+- Product page and each read show the box code redrawn (not a photo):
+  DataMatrix first when there is one, with a switch to the barcode.
+- Read photos keep the sharpest of several frames over ~0.6 s (800 px),
+  encoded off the main thread, so moving hands no longer blur them.
+- The keyboard space no longer stays behind after closing the CNP or
+  quantity question.
+
+- Barcodes always ask how many boxes (the "Perguntar quantidade" setting is
+  gone). The question is clearer and harder to get wrong: type the number or
+  pick 1–12, a repeated read shows "3 + 2 = 5 no total", and more than 50
+  asks to confirm.
+- The Sifarma file only takes CNPs: a manufacturer barcode (EAN) without a
+  CNP is always left out, even when the code digits are set to 13.
+  "Guardar assim" is now "Deixar de fora", and the list shows "EAN …".
+- A DataMatrix without the NN (e.g. foreign boxes) now asks for the CNP once
+  while reading, like barcodes, instead of only at export.
+
 - Tutorials reviewed on a phone screen: product page and export steps match
   the new layout, the general tour's export step points at "Exportar", and
   waiting for a step can no longer hang (time limits, stops when closed).

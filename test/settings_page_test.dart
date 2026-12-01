@@ -131,23 +131,14 @@ void main() {
     expect(find.text('Pesquisa online no INFARMED'), findsNothing);
   });
 
-  testWidgets('settings set the barcode quantity prompt mode', (tester) async {
-    final harness = await pumpSettingsPage(tester);
+  testWidgets('settings no longer offer to skip the quantity question', (
+    tester,
+  ) async {
+    await pumpSettingsPage(tester);
 
-    expect(find.text('Nos códigos de barras'), findsOneWidget);
-    expect(find.text('Sempre'), findsOneWidget);
-
-    await tester.tap(find.text('Nos códigos de barras'));
-    await tester.pumpAndSettle();
-    expect(find.text('Nunca'), findsOneWidget);
-    await tester.tap(find.text('Só ao repetir'));
-    await tester.pumpAndSettle();
-
-    expect(
-      harness.settings.value.barcodeQuantityPrompt,
-      BarcodeQuantityPrompt.fromSecond,
-    );
-    expect(find.text('Só ao repetir'), findsOneWidget);
+    // Nos códigos de barras pergunta-se sempre quantas caixas são.
+    expect(find.text('Perguntar quantidade'), findsNothing);
+    expect(find.text('Nos códigos de barras'), findsNothing);
   });
 
   testWidgets('settings edit Sifarma digits', (tester) async {
