@@ -170,11 +170,37 @@ class _InventoryPageState extends State<InventoryPage>
   /// Caixas sem CNP vistas há pouco (por código de produto). O código de
   /// barras "CNP" (7 dígitos) lido logo a seguir é dessa mesma caixa.
   final Map<String, DateTime> _noCnpSeenAt = {};
-  static const Duration _cnpBarcodeWindow = Duration(seconds: 4);
+  static const Duration _cnpBarcodeWindow = Duration(seconds: 15);
+
+  /// Última vez que cada produto foi tratado (contado, CNP escrito ou "Não
+  /// contar"). O código "CNP" da mesma caixa lido logo a seguir não conta.
+  final Map<String, DateTime> _boxDoneAt = {};
+
+  bool _boxDoneRecently(String productCode) {
+    final at = _boxDoneAt[productCode];
+    return at != null && DateTime.now().difference(at) <= _cnpBarcodeWindow;
+  }
 
   bool _productHasCnp(String productCode) =>
       widget.exporter.cnpLinks?.cnpFor(productCode) != null ||
       widget.exporter.cnpByProductFrom(_events)[productCode] != null;
+
+  /// Tamanho da pré-visualização da câmara (para marcar o código na foto).
+  Size _lastPreviewSize = Size.zero;
+
+  /// "1 de 2" para cada código sem CNP visto na mesma imagem.
+  final Map<String, String> _cnpProgress = {};
+
+  /// Estimativa rápida (sem base de dados) de que este código vai pedir CNP.
+  bool _needsCnpQuick(String raw) {
+    if (_sevenDigits.hasMatch(raw) || cnpFromGs1(raw) != null) return false;
+    final normalized = normalizeScan(raw);
+    if (normalized.codeType != CodeType.gtin &&
+        normalized.codeType != CodeType.ean) {
+      return false;
+    }
+    return !_productHasCnp(normalized.productCode);
+  }
 
   bool _noCnpBoxSeenRecently() {
     final now = DateTime.now();
@@ -1660,6 +1686,7 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted || _isPaused || _pausedByLifecycle || !_scannerOpen) {
       return;
     }
+    _lastPreviewSize = previewSize;
     final texture = capture.size == Size.zero
         ? (_cameraController?.value.size ?? Size.zero)
         : capture.size;
@@ -1693,6 +1720,14 @@ class _InventoryPageState extends State<InventoryPage>
     }
     final ready = _tracker.update(detections, now);
     _publishScannerHeadline();
+    if (_isRegistering) {
+      // Pergunta aberta (CNP, quantidade): não aceita leituras novas. Ficam
+      // por tratar e seguem quando a pergunta fechar, se ainda à vista.
+      for (final track in ready) {
+        track.handled = false;
+      }
+      return;
+    }
     if (ready.isNotEmpty && (_settings?.value.saveReadPhotos ?? false)) {
       // Modo de verificação: a foto é tirada já, enquanto a caixa está à
       // vista; guarda-se quando a leitura ficar registada.
@@ -1705,6 +1740,16 @@ class _InventoryPageState extends State<InventoryPage>
             visible.where((raw) => raw != track.raw).toSet(),
           ),
         );
+      }
+    }
+    // Vários códigos sem CNP na mesma imagem: "1 de 2", "2 de 2".
+    final needCnp = [
+      for (final track in ready)
+        if (_needsCnpQuick(track.raw)) track.raw,
+    ];
+    if (needCnp.length > 1) {
+      for (var i = 0; i < needCnp.length; i++) {
+        _cnpProgress[needCnp[i]] = '${i + 1} de ${needCnp.length}';
       }
     }
     for (final track in ready) {
@@ -1866,6 +1911,7 @@ class _InventoryPageState extends State<InventoryPage>
     if (!mounted) {
       return;
     }
+    _boxDoneAt[event.productCode] = DateTime.now();
     if (!_productHasCnp(event.productCode)) {
       _noCnpSeenAt[event.productCode] = DateTime.now();
     }
@@ -1908,6 +1954,13 @@ class _InventoryPageState extends State<InventoryPage>
         _noCnpBoxSeenRecently()) {
       // Código "CNP" de uma caixa sem CNP acabada de ler (DataMatrix ou
       // EAN): é a mesma caixa. Não conta nem cria outro produto.
+      _markSameBox(tracks, 'mesma caixa');
+      return;
+    }
+    if (_sevenDigits.hasMatch(raw) &&
+        normalized.productCode != raw &&
+        _boxDoneRecently(normalized.productCode)) {
+      // Código "CNP" de uma caixa acabada de tratar pelo outro código.
       _markSameBox(tracks, 'mesma caixa');
       return;
     }
@@ -1957,6 +2010,7 @@ class _InventoryPageState extends State<InventoryPage>
         return;
       }
       if (toAdd == null || toAdd <= 0) {
+        _boxDoneAt[normalized.productCode] = DateTime.now();
         _tracker.setStatus(
           tracks,
           TrackedCodeStatus.alreadyCounted,
@@ -2002,6 +2056,7 @@ class _InventoryPageState extends State<InventoryPage>
     _applyAcceptedScans(events);
     // O prazo do código "CNP" desta caixa conta a partir de agora (depois
     // da pergunta da quantidade).
+    _boxDoneAt[events.first.productCode] = DateTime.now();
     if (!_sevenDigits.hasMatch(raw) &&
         !_productHasCnp(events.first.productCode)) {
       _noCnpSeenAt[events.first.productCode] = DateTime.now();
@@ -2086,12 +2141,32 @@ class _InventoryPageState extends State<InventoryPage>
     final dataMatrix =
         tracks.where((t) => t.isDataMatrix).map((t) => t.raw).firstOrNull ??
         (raw != null && isGs1DataMatrixRaw(raw) ? raw : null);
+    // Foto da câmara só em memória (mesmo com "Guardar foto" desligado),
+    // com o código em causa marcado, para saber de que caixa se trata.
+    final photo = takeScannerSnapshot();
+    final preview = _lastPreviewSize;
+    Rect? highlight;
+    final quad = tracks.firstOrNull?.quad;
+    if (quad != null && quad.isNotEmpty && !preview.isEmpty) {
+      final xs = quad.map((p) => p.dx);
+      final ys = quad.map((p) => p.dy);
+      highlight = Rect.fromLTRB(
+        xs.reduce(min) / preview.width,
+        ys.reduce(min) / preview.height,
+        xs.reduce(max) / preview.width,
+        ys.reduce(max) / preview.height,
+      );
+    }
+    final progress = raw == null ? null : _cnpProgress.remove(raw);
     String? cnp;
     try {
       cnp = await askCnp(
         context,
         name: _askNameFor(code, product.codeType),
         productCode: code,
+        progress: progress,
+        photo: photo,
+        highlight: highlight,
         foreignCountry: dataMatrix == null
             ? null
             : foreignNhrnCountry(dataMatrix),
@@ -2102,9 +2177,12 @@ class _InventoryPageState extends State<InventoryPage>
     }
     if (!mounted) return false;
     if (cnp == null) {
+      // O código "CNP" desta caixa, se for lido a seguir, também não conta.
+      _noCnpSeenAt[code] = DateTime.now();
       _rejectNoCnp(tracks);
       return false;
     }
+    _boxDoneAt[code] = DateTime.now();
     await links.link(code, cnp);
     // Ler a seguir o código "CNP" desta caixa não conta outra caixa.
     _dataMatrixSeenAt[code] = DateTime.now();

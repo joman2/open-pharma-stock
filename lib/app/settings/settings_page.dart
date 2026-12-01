@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart' hide Text;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../ui/motion.dart';
 
 import '../backup/app_backup_service.dart';
@@ -14,6 +15,7 @@ import '../../features/medication_catalog/domain/medication_catalog_repository.d
 import '../../features/medication_catalog/domain/models.dart';
 import '../../features/inventory/domain/inventory_repository.dart';
 import '../../features/inventory/domain/models.dart';
+import '../../export/cnp_links.dart';
 import '../../export/expiry_calendar_exporter.dart';
 import '../../export/file_profile.dart';
 import '../../export/inventory_export_file_store.dart';
@@ -65,6 +67,7 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _refreshCatalogState();
     _refreshPhotoUsage();
+    _refreshCnpCount();
     if (kIsWeb) {
       _refreshPwaStatus();
       _pwaStatusTimer = Timer.periodic(
@@ -206,6 +209,48 @@ class _SettingsPageState extends State<SettingsPage> {
     await _refreshPhotoUsage();
     if (mounted) {
       _showMessage(deleted == 1 ? '1 foto apagada' : '$deleted fotos apagadas');
+    }
+  }
+
+  /// CNP escritos à mão neste telemóvel (null enquanto carrega).
+  int? _cnpCount;
+
+  Future<void> _refreshCnpCount() async {
+    final links = CnpLinks(await SharedPreferences.getInstance());
+    if (mounted) setState(() => _cnpCount = links.all.length);
+  }
+
+  /// Para recomeçar testes: esquece todos os CNP escritos à mão. As
+  /// contagens ficam; os produtos voltam a pedir o CNP.
+  Future<void> _deleteAllCnps() async {
+    final count = _cnpCount ?? 0;
+    if (count == 0) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Apagar os CNP escritos?'),
+        content: Text(
+          '${count == 1 ? '1 CNP' : '$count CNP'}. As contagens ficam; os '
+          'produtos voltam a pedir o CNP.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Apagar CNP'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final links = CnpLinks(await SharedPreferences.getInstance());
+    final deleted = await links.clear();
+    await _refreshCnpCount();
+    if (mounted) {
+      _showMessage(deleted == 1 ? '1 CNP apagado' : '$deleted CNP apagados');
     }
   }
 
@@ -676,6 +721,17 @@ class _SettingsPageState extends State<SettingsPage> {
                               ? _deleteAllPhotos
                               : null,
                         ),
+                      _OptionRow(
+                        icon: Icons.pin_outlined,
+                        title: 'Apagar CNP escritos',
+                        subtitle: _cnpCount == null
+                            ? 'A contar…'
+                            : _cnpCount == 1
+                            ? '1 CNP'
+                            : '$_cnpCount CNP',
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: (_cnpCount ?? 0) > 0 ? _deleteAllCnps : null,
+                      ),
                     ],
                   ),
                 ),

@@ -2,6 +2,15 @@
 
 ## Unreleased - Web/PWA
 
+- UPC-A (12 digits) and ITF-14 barcodes become the same GTIN-14 as the
+  box's DataMatrix: no more two products (and two CNP questions) per box.
+- The box's "CNP" barcode read within 15 s of handling that box (counted,
+  CNP typed or "Não contar") is the same box.
+- The CNP question shows a photo of the camera (memory only) with the code
+  outlined, and "1 de 2" when several codes without CNP are in view.
+- While a question is open the reader takes no new reads.
+- Settings: "Apagar CNP escritos" forgets all hand-written CNPs.
+
 - No CNP, no count: a box without CNP asks for it before counting; "Não
   contar" (or closing) skips it; the frame stays neutral and the same box
   asks again when read again (or after 2 s still in view). Products without

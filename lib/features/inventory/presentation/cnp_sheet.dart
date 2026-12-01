@@ -21,6 +21,8 @@ Future<String?> askCnp(
   String? progress,
   String? foreignCountry,
   bool counting = false,
+  Future<List<int>?>? photo,
+  Rect? highlight,
 }) {
   return showAppBottomSheet<String>(
     context: context,
@@ -32,6 +34,8 @@ Future<String?> askCnp(
       progress: progress,
       foreignCountry: foreignCountry,
       counting: counting,
+      photo: photo,
+      highlight: highlight,
     ),
   );
 }
@@ -44,7 +48,15 @@ class CnpSheet extends StatefulWidget {
     this.progress,
     this.foreignCountry,
     this.counting = false,
+    this.photo,
+    this.highlight,
   });
+
+  /// Imagem da câmara no momento da leitura (só em memória).
+  final Future<List<int>?>? photo;
+
+  /// Onde está o código na imagem (0 a 1), para o marcar.
+  final Rect? highlight;
 
   /// Pedido na contagem: sem CNP a caixa não conta.
   final bool counting;
@@ -101,7 +113,15 @@ class _CnpSheetState extends State<CnpSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.progress != null)
-              Text(widget.progress!, style: theme.textTheme.labelMedium),
+              Text(
+                widget.progress!,
+                key: const Key('cnp-progress'),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            if (widget.photo != null)
+              _CnpPhoto(photo: widget.photo!, highlight: widget.highlight),
             Text(
               widget.name,
               maxLines: 1,
@@ -171,4 +191,71 @@ class _CnpSheetState extends State<CnpSheet> {
       ),
     );
   }
+}
+
+/// Foto da câmara com o código em causa marcado. Pequena: só para saber de
+/// que caixa se trata.
+class _CnpPhoto extends StatelessWidget {
+  const _CnpPhoto({required this.photo, this.highlight});
+
+  final Future<List<int>?> photo;
+  final Rect? highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<int>?>(
+      future: photo,
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null || bytes.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: EdgeInsets.only(bottom: context.s(8), top: context.s(4)),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              height: 120,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Image.memory(
+                    Uint8List.fromList(bytes),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  ),
+                  if (highlight != null)
+                    CustomPaint(painter: _HighlightPainter(highlight!)),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _HighlightPainter extends CustomPainter {
+  _HighlightPainter(this.rect);
+
+  final Rect rect;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Rect.fromLTRB(
+      rect.left * size.width,
+      rect.top * size.height,
+      rect.right * size.width,
+      rect.bottom * size.height,
+    ).inflate(6);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(r, const Radius.circular(6)),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = const Color(0xFFFFD166),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HighlightPainter oldDelegate) => oldDelegate.rect != rect;
 }

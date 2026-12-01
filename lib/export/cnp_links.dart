@@ -52,4 +52,11 @@ class CnpLinks {
     if (next.remove(productCode) == null) return;
     await _preferences.setString(storageKey, jsonEncode(next));
   }
+
+  /// Esquece todos os CNP escritos à mão (ex.: para recomeçar testes).
+  Future<int> clear() async {
+    final count = all.length;
+    await _preferences.remove(storageKey);
+    return count;
+  }
 }

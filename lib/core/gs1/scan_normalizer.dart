@@ -71,9 +71,29 @@ NormalizedScan normalizeScan(String raw, {String? formatHint}) {
     return NormalizedScan(productCode: gtin14, codeType: CodeType.gtin);
   }
 
+  // UPC-A (12 dígitos, ex.: produtos americanos) e GTIN-14 (ITF-14): o
+  // mesmo GTIN-14 que o DataMatrix da caixa traz, para serem o mesmo
+  // produto. Só com dígito de controlo certo (senão é outro código).
+  if (RegExp(r'^\d{12}$').hasMatch(cleaned) && _gtinCheckOk(cleaned)) {
+    return NormalizedScan(productCode: '00$cleaned', codeType: CodeType.gtin);
+  }
+  if (RegExp(r'^\d{14}$').hasMatch(cleaned) && _gtinCheckOk(cleaned)) {
+    return NormalizedScan(productCode: cleaned, codeType: CodeType.gtin);
+  }
+
   if (RegExp(r'^\d{8}$').hasMatch(cleaned)) {
     return NormalizedScan(productCode: cleaned, codeType: CodeType.ean);
   }
 
   return NormalizedScan(productCode: cleaned, codeType: CodeType.raw);
+}
+
+/// Dígito de controlo GS1 (EAN/UPC/GTIN): pesos 3 e 1 a partir da direita.
+bool _gtinCheckOk(String digits) {
+  var sum = 0;
+  for (var i = 0; i < digits.length - 1; i++) {
+    final d = digits.codeUnitAt(digits.length - 2 - i) - 48;
+    sum += i.isEven ? d * 3 : d;
+  }
+  return (10 - sum % 10) % 10 == digits.codeUnitAt(digits.length - 1) - 48;
 }
